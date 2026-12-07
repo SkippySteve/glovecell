@@ -4,7 +4,7 @@
 import {useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject} from 'react';
 import {useAttentionCount} from '../attention/store';
 import {useData} from '../data';
-import {attentionHref, breadcrumbs, homeHref, hubHref, newSandboxHref, orcaHref, projectHref, projectsHref, sandboxesHref, sandboxHref, sectionsFor, type Route, type Section} from '../router';
+import {attentionHref, breadcrumbs, homeHref, hubHref, newSandboxHref, orcaHref, projectHref, projectsHref, providersHref, sandboxesHref, sandboxHref, sectionsFor, type Route, type Section} from '../router';
 import {existingState, projectState} from '../state';
 import {ThemeSwitcher} from '../ThemeSwitcher';
 import {Button} from '../ui';
@@ -96,6 +96,7 @@ export function SideNav({route}: {route: Route}) {
         <WorkspaceGroup label="Projects" href={projectsHref()} items={projectItems} current={current} section={section} here={route.view === 'projects'} labelId="side-projects" />
       </ul>
       <ul className="side-list">
+        <li><a className="side-link" href={providersHref()} aria-current={page('providers')}>Providers</a></li>
         {session.runRecords ? <li><a className="side-link" href="#/runs" aria-current={route.view === 'runs' || route.view === 'run' ? 'page' : undefined}>Runs</a></li> : null}
         {session.orcaProjects ? <li><a className="side-link" href={orcaHref()} aria-current={page('orca')}>Orca projects</a></li> : null}
         {session.hubPairing ? <li><a className="side-link" href={hubHref()} aria-current={page('hub')}>Hub</a></li> : null}

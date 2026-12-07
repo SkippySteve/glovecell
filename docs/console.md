@@ -266,17 +266,33 @@ narrows the ranges or turns the feature off, a project whose grant is now refuse
 moves to **Needs attention**, its worker stops and its `lan-hosts` policy is
 deleted. Remove the grant to resume.
 
-## Subscription providers
+## Providers
 
-A project sandbox's **Credentials** section lists **Subscription providers**
-(Grok and Cursor) when the controller has a provider lease source
-(`PROVIDER_LEASES_SECRET`). **Enable** lets that sandbox run `grok` or
-`cursor-agent` with the operator's subscription; **Revoke** withdraws it. Both
-apply while the sandbox runs and need a signed-in OIDC operator. The sandbox
-gets only a short-lived pass; the login stays with an offline owner outside
-every sandbox. A note appears when the broker currently has no pass for a
-provider, for example because its login needs renewing. Each change is in
-**History**. See [brokered providers](brokered-providers.md).
+The **Providers** page (side navigation) is where every model credential is
+set up, in one place:
+
+- **Subscriptions**: Grok, Cursor, Codex and Claude when the controller has a
+  provider lease source (`PROVIDER_LEASES_SECRET`). Each shows **Ready** when
+  the broker currently issues a pass for it, **Needs sign-in** otherwise, and
+  which projects use it. **Connect** signs Grok and Cursor in from the browser
+  ([brokered providers](brokered-providers.md)); Codex and Claude show the
+  current setup step until their console path lands.
+- **API endpoints**: OpenAI-compatible endpoints with their own API key
+  ([API-key providers](api-providers.md)). **Add endpoint** takes a name, base
+  URL, models and key; **Edit** changes them and keeps the stored key unless
+  you type a new one; **Delete** removes the endpoint and its key after a
+  confirmation. Keys are write-only: the page never receives one back.
+
+Changes need a signed-in OIDC operator.
+
+A project sandbox's **Credentials** section lists **Model providers**: every
+offered subscription and every endpoint with a stored key. **Enable** lets that
+sandbox use it (`grok`, `cursor-agent`, `codex`, `claude`, or `opencode` for
+an endpoint); **Revoke** withdraws it. Both apply while the sandbox runs and
+need a signed-in OIDC operator. The sandbox gets only a short-lived pass or a
+stand-in token; logins and keys stay outside every sandbox. A note appears
+when the broker currently has no pass for a subscription, for example because
+its login needs renewing. Each change is in **History**.
 
 ## Download into sandbox
 
