@@ -280,8 +280,9 @@ set up, in one place:
 - **API endpoints**: OpenAI-compatible endpoints with their own API key
   ([API-key providers](api-providers.md)). **Add endpoint** takes a name, base
   URL, models and key; **Edit** changes them and keeps the stored key unless
-  you type a new one; **Delete** removes the endpoint and its key after a
-  confirmation. Keys are write-only: the page never receives one back.
+  you type a new one (moving the base URL to another host or path asks for the
+  key again); **Delete** revokes the endpoint from every project that uses it,
+  then removes it and its key, after a confirmation. Keys are write-only: the page never receives one back.
 
 Changes need a signed-in OIDC operator.
 

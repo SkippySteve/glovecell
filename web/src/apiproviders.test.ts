@@ -17,6 +17,10 @@ describe('API endpoint form', () => {
       {...good, models: ''}, {...good, models: 'bad model!'}, {...good, apiKey: 'short'}, {...good, apiKey: 'has a space in it'},
     ]) expect(draftProblem(bad, true)).not.toBe('');
     expect(draftProblem({...good, apiKey: ''}, true)).toMatch(/required/);
+    // Editing: same route keeps the key; a new host or path needs it again.
+    expect(draftProblem({...good, apiKey: ''}, false, good.baseURL + '/')).toBe('');
+    expect(draftProblem({...good, apiKey: ''}, false, 'https://other.example.com/v1')).toMatch(/enter the key again/);
+    expect(draftProblem({...good, apiKey: ''}, false, good.baseURL.replace(/\/v1$/, '/v2'))).toMatch(/enter the key again/);
   });
   it('sends the key only when one is typed', () => {
     expect(draftBody({...good, apiKey: ''})).toEqual({baseURL: good.baseURL, models: ['big-70b', 'small'], displayName: 'Mine'});

@@ -78,21 +78,21 @@ function Endpoints({projects}: {projects: ReturnType<typeof useData>['projects']
   const ask = useConfirm();
   const [list, setList] = useState<APIProvider[] | null>(null);
   const [error, setError] = useState('');
-  const [editing, setEditing] = useState<{draft: APIProviderDraft; isNew: boolean} | null>(null);
+  const [editing, setEditing] = useState<{draft: APIProviderDraft; isNew: boolean; original?: string} | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try { setList((await api<{providers?: APIProvider[]}>('api-providers')).providers || []); setError(''); }
     catch (e) { setError((e as Error).message); setList([]); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const problem = editing ? draftProblem(editing.draft, editing.isNew) : '';
+  const problem = editing ? draftProblem(editing.draft, editing.isNew, editing.original) : '';
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!editing || problem) return;
     setBusy(true);
     try {
       await api('api-providers/' + encodeURIComponent(editing.draft.id), 'PUT', draftBody(editing.draft));
-      toast(editing.draft.id + ' saved.' + (editing.draft.apiKey && !editing.isNew ? ' Projects use the new key on their next request.' : ''));
+      toast(editing.draft.id + ' saved.' + (editing.draft.apiKey && !editing.isNew ? ' Projects switch to the new key within a minute or two.' : ''));
       setEditing(null);
       await load();
     } catch (e) { toast((e as Error).message, true); }
@@ -100,9 +100,13 @@ function Endpoints({projects}: {projects: ReturnType<typeof useData>['projects']
   };
   const remove = async (p: APIProvider) => {
     const users = usersOf(projects, grantName(p.id));
-    if (!await ask('Delete ' + (p.displayName || p.id) + '?', <p>Glovecell deletes the endpoint and its API key. {users.length ? users.join(', ') + ' lose access to it at once.' : 'No project uses it.'}</p>, 'Delete')) return;
+    if (!await ask('Delete ' + (p.displayName || p.id) + '?', <p>Glovecell deletes the endpoint and its API key. {users.length ? 'It is revoked from ' + users.join(', ') + ' first; they lose access on their next request.' : 'No project uses it.'}</p>, 'Delete')) return;
     setBusy(true);
-    try { await api('api-providers/' + encodeURIComponent(p.id), 'DELETE'); toast(p.id + ' deleted.'); await load(); }
+    try {
+      const out = await api<{revokedFrom?: string[]}>('api-providers/' + encodeURIComponent(p.id), 'DELETE');
+      toast(p.id + ' deleted.' + (out.revokedFrom?.length ? ' Revoked from ' + out.revokedFrom.join(', ') + '.' : ''));
+      await load();
+    }
     catch (e) { toast((e as Error).message, true); }
     finally { setBusy(false); }
   };
@@ -121,7 +125,7 @@ function Endpoints({projects}: {projects: ReturnType<typeof useData>['projects']
               <UsedBy names={usersOf(projects, grantName(p.id))} />
             </div>
             {p.hasKey ? <Tag size="sm" variant="success" text="Key stored" /> : <Tag size="sm" variant="warning" text="No key" />}
-            <Button type="button" size="small" variant="secondary" disabled={busy} aria-label={'Edit ' + p.id} onClick={() => setEditing({draft: draftOf(p), isNew: false})}>Edit</Button>
+            <Button type="button" size="small" variant="secondary" disabled={busy} aria-label={'Edit ' + p.id} onClick={() => setEditing({draft: draftOf(p), isNew: false, original: p.baseURL})}>Edit</Button>
             <Button type="button" size="small" variant="tertiary" buttonType="destructive" disabled={busy} aria-label={'Delete ' + p.id} onClick={() => remove(p)}>Delete</Button>
           </li>)}
         </ul>

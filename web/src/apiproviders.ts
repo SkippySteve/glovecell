@@ -18,7 +18,13 @@ export function parseModels(text: string): string[] {
   return Array.from(new Set(text.split(/[\s,]+/).map(m => m.trim()).filter(Boolean))).sort();
 }
 
-export function draftProblem(d: APIProviderDraft, isNew: boolean): string {
+// Where a base URL sends the key: host and path, as the controller compares them.
+function routeOf(baseURL: string): string {
+  try { const u = new URL(baseURL.trim()); return u.hostname.toLowerCase() + u.pathname.replace(/\/+$/, ''); } catch { return ''; }
+}
+
+// original is the stored base URL when editing an endpoint.
+export function draftProblem(d: APIProviderDraft, isNew: boolean, original = ''): string {
   if (!ID.test(d.id)) return 'Name: lowercase letters, digits and dashes, at most 30, starting and ending with a letter or digit.';
   let url: URL;
   try { url = new URL(d.baseURL.trim()); } catch { return 'Base URL: enter a full address such as https://api.example.com/v1.'; }
@@ -34,6 +40,7 @@ export function draftProblem(d: APIProviderDraft, isNew: boolean): string {
   if (bad) return 'Model "' + bad + '" has characters the endpoint would not accept.';
   if (d.displayName.length > 64) return 'Display name: at most 64 characters.';
   if (isNew && !d.apiKey) return 'API key: required for a new endpoint.';
+  if (!isNew && !d.apiKey && original && routeOf(original) !== routeOf(d.baseURL)) return 'API key: the base URL moved to another host or path, so enter the key again. Glovecell never sends a key somewhere it was not entered for.';
   if (d.apiKey && (d.apiKey.length < 8 || d.apiKey.length > 4096 || /[^\x21-\x7e]/.test(d.apiKey))) return 'API key: 8 to 4096 visible characters, no spaces.';
   return '';
 }
