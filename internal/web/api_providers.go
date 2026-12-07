@@ -90,5 +90,5 @@ func (s *Server) deleteAPIProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.InfoContext(r.Context(), "API provider deleted", "provider", apiproviders.ProviderName(id), "actor", actor)
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, map[string]string{"deleted": id})
 }

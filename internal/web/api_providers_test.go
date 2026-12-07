@@ -56,7 +56,7 @@ func TestAPIProvidersManagedByOIDCOperator(t *testing.T) {
 	if code := e.do("DELETE", "/api/v1/api-providers/models", "", bearer).Code; code != http.StatusForbidden {
 		t.Fatal("automation credential deleted an API provider", code)
 	}
-	if code := e.do("DELETE", "/api/v1/api-providers/models", "").Code; code != http.StatusNoContent {
+	if code := e.do("DELETE", "/api/v1/api-providers/models", "").Code; code != http.StatusOK {
 		t.Fatal("delete", code)
 	}
 	if code := e.do("DELETE", "/api/v1/api-providers/models", "").Code; code != http.StatusNotFound {
