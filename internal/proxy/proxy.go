@@ -29,6 +29,7 @@ import (
 	"time"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/credentials"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/download"
 	"golang.org/x/net/http2"
@@ -181,6 +182,10 @@ type Server struct {
 	ProviderGrants func() ([]byte, error)
 	// BrokeredList returns the project's opted-in brokered providers (brokered.go).
 	BrokeredList func() ([]byte, error)
+	// APIProviders returns the proxy's API provider document and APIKey one
+	// endpoint's real key (api_providers.go).
+	APIProviders func() ([]byte, error)
+	APIKey       func(id string) ([]byte, error)
 	// GitHubPolicy and GitHubAccess return the project's GitHub policy and
 	// access lease (github_broker.go). Nil or empty policy: brokering off.
 	GitHubPolicy func() ([]byte, error)
@@ -370,7 +375,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "destination denied", 403)
 		return
 	}
-	if !PlatformAllowed(s.Config.Platform, host) && !s.inRules(host) && !s.grants.hostLive(host) && s.brokeredProvider(host) == "" && !s.githubHostLive(host) {
+	if !PlatformAllowed(s.Config.Platform, host) && !s.inRules(host) && !s.grants.hostLive(host) && s.brokeredProvider(host) == "" && !s.githubHostLive(host) && !s.apiProviderHost(host) {
 		countRequest(r.Context(), "destination_denied", 403)
 		http.Error(w, "destination denied", 403)
 		return
@@ -525,6 +530,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeError(conn, credentials.Status(e), "Muse subscription authorization unavailable")
 				return
 			}
+			if e = s.apiProviderCredentials(req); e != nil {
+				traceRequestStatus(host, req, credentials.Status(e))
+				req.Body.Close()
+				countRequest(r.Context(), "provider_denied", credentials.Status(e))
+				writeError(conn, credentials.Status(e), "API provider authorization unavailable")
+				return
+			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		req = req.WithContext(ctx)
@@ -559,7 +571,7 @@ func (s *Server) requestDenied(host string, req *http.Request) bool {
 	if PlatformDenied(s.Config.Platform, host) {
 		return true
 	}
-	return !Allowed(s.Config, host, req.Method, req.URL.Path) && !s.brokeredAllowed(host, req.Method, req.URL.Path)
+	return !Allowed(s.Config, host, req.Method, req.URL.Path) && !s.brokeredAllowed(host, req.Method, req.URL.Path) && !s.apiProviderAllowed(host, req.Method, req.URL.Path)
 }
 
 // requestMalformed rejects alternate authorities, absolute targets, escaped
@@ -641,6 +653,12 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 					http.Error(w, "Muse subscription authorization unavailable", credentials.Status(err))
 					return
 				}
+				if err := s.apiProviderCredentials(forward); err != nil {
+					traceRequestStatus(host, req, credentials.Status(err))
+					countRequest(ctx, "provider_denied", credentials.Status(err))
+					http.Error(w, "API provider authorization unavailable", credentials.Status(err))
+					return
+				}
 			}
 			callCtx, cancel := context.WithTimeout(req.Context(), 2*time.Minute)
 			defer cancel()
@@ -710,6 +728,8 @@ func Run(ctx context.Context) error {
 	s.Credentials = gatewayCredentials()
 	s.ProviderGrants = gatewayProviderGrants
 	s.BrokeredList = gatewayBrokeredProviders
+	s.APIProviders = gatewayFile(apiproviders.DocumentKey)
+	s.APIKey = gatewayAPIKey
 	s.GitHubPolicy = gatewayFile(GitHubPolicyKey)
 	s.GitHubAccess = gatewayFile(GitHubAccessKey)
 	guardMode := os.Getenv("APC_PROXY_RUNTIME_GUARD")

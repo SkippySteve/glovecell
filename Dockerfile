@@ -214,6 +214,15 @@ RUN curl -fsSL https://downloads.cursor.com/lab/2026.10.19-6bbf2c4/linux/x64/age
 RUN curl -fsSL 'https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.7-R6101.1&file=muse-x86-linux' -o /tmp/muse \
     && echo '36e3dac91f56c15572b95be55d70ee9fd9685cd9ab49f747bab4746c8d7c2518  /tmp/muse' | sha256sum -c - \
     && mkdir /opt/muse && mv /tmp/muse /opt/muse/muse && chmod 0755 /opt/muse/muse
+# OpenCode for operator-added API-key providers (docs/api-providers.md). The
+# `opencode` launcher writes its config from /run/model/api-providers; the
+# real API key stays at the project proxy. Official release asset, SHA-256 pinned.
+RUN curl -fsSL https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-x64.tar.gz -o /tmp/opencode.tar.gz \
+    && echo '51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff  /tmp/opencode.tar.gz' | sha256sum -c - \
+    && mkdir /opt/opencode && tar xzf /tmp/opencode.tar.gz -C /opt/opencode \
+    && rm /tmp/opencode.tar.gz \
+    && /opt/opencode/opencode --version
+COPY scripts/apc-opencode.py /usr/local/bin/opencode
 # herdr-core (hc): headless runtime for Android/PC Herdr via a hub (docs/herdr.md).
 # Inert until HERDR_CORE_ENABLED=true and OrchestratorClass herdr.
 COPY --from=herdr-core /opt/herdr-core /opt/herdr-core

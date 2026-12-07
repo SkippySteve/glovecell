@@ -1736,6 +1736,7 @@ func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *co
 	}
 	if brokered != nil {
 		maps.Copy(proxyData, githubProxyData(brokered.github))
+		maps.Copy(proxyData, apiProxyData(brokered.api))
 	}
 	if r.MuseSubscriptionKeyFile != "" {
 		// A missing/revoked subscription key blocks only Muse at the gateway.

@@ -54,7 +54,7 @@ Drivers:
 | --- | --- |
 | `provider-broker` | Implemented. It serves `grok` and `cursor`. The only parameter is `leasesSecret`. |
 | `openbao-broker` | Reserved. Refused until it is implemented. |
-| `api-key-secret` | Reserved. Refused until it is implemented. |
+| `api-key-secret` | Reserved. Refused until it is implemented. API keys for OpenAI-compatible endpoints use [API-key providers](api-providers.md) (`api-<id>` grants, no class) instead. |
 
 A class pointing at any other Secret is refused, so a class cannot make the
 controller copy arbitrary Secrets into projects.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/githubpolicy"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/network"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/providerbroker"
@@ -86,6 +87,8 @@ type brokeredState struct {
 	gatewayDoc []byte
 	// github is the project's GitHub keys (github.go); nil when off.
 	github *githubState
+	// api is the project's API-key providers (api_providers.go).
+	api *apiState
 }
 
 // providerNames returns the opted-in providers in a stable order.
@@ -113,17 +116,31 @@ func (r *Reconciler) validateProviders(ctx context.Context, w *api.ProjectWorksp
 	if len(w.Spec.Providers) == 0 {
 		return nil
 	}
-	if r.ProviderLeases == nil {
+	brokered, apiIDs := splitProviderNames(providerNames(w))
+	if len(brokered) > 0 && r.ProviderLeases == nil {
 		return errors.New("brokered providers are not configured on this controller; remove spec.providers")
 	}
 	if _, ok := r.Network.(network.ProviderPolicy); !ok {
 		return errors.New("the network provider cannot scope brokered provider hosts; remove spec.providers")
 	}
-	if len(w.Spec.Providers) > MaxProviders {
+	if len(brokered) > MaxProviders {
 		return errors.New("too many brokered providers")
+	}
+	if len(apiIDs) > apiproviders.MaxPerProject {
+		return errors.New("too many API providers")
 	}
 	seen := map[string]bool{}
 	for _, p := range w.Spec.Providers {
+		if strings.HasPrefix(p.Name, apiproviders.ProviderPrefix) {
+			if err := validateAPIProviderGrant(p); err != nil || seen[p.Name] {
+				return fmt.Errorf("unsupported or repeated API provider %q", p.Name)
+			}
+			seen[p.Name] = true
+			if len(p.AddedBy) > 512 {
+				return errors.New("brokered provider actor too long")
+			}
+			continue
+		}
 		if _, ok := proxy.BrokeredProviders[p.Name]; !ok || seen[p.Name] {
 			return fmt.Errorf("unsupported or repeated brokered provider %q", p.Name)
 		}
@@ -217,10 +234,8 @@ func (r *Reconciler) readLeases(ctx context.Context, key types.NamespacedName) (
 // applyProviders makes the project's grants, proxy keys and provider policy
 // match spec.providers. It runs while the project runs. Without a configured
 // lease source it changes nothing, so existing operator grants keep working.
-func (r *Reconciler) applyProviders(ctx context.Context, w *api.ProjectWorkspace, names []string, github *api.GitHubAccess) (*brokeredState, error) {
-	if r.ProviderLeases == nil && r.GitHubLease == nil {
-		return &brokeredState{}, nil
-	}
+func (r *Reconciler) applyProviders(ctx context.Context, w *api.ProjectWorkspace, all []string, github *api.GitHubAccess) (*brokeredState, error) {
+	names, apiIDs := splitProviderNames(all)
 	state := &brokeredState{}
 	var hosts []string
 	narrowedKeys := false
@@ -249,9 +264,20 @@ func (r *Reconciler) applyProviders(ctx context.Context, w *api.ProjectWorkspace
 		}
 		hosts = providerHosts(names)
 	}
+	apiSt, apiNarrowed, err := r.applyAPIProviders(ctx, w, apiIDs)
+	if err != nil {
+		return nil, err
+	}
+	state.api = apiSt
+	hosts = append(hosts, apiSt.hosts...)
+	narrowedKeys = narrowedKeys || apiNarrowed
+	active := slices.Clone(state.names)
+	for _, id := range apiSt.ids {
+		active = append(active, apiproviders.ProviderName(id))
+	}
 	summary := "none"
-	if len(state.names) > 0 {
-		summary = strings.Join(state.names, ", ")
+	if len(active) > 0 {
+		summary = strings.Join(active, ", ")
 	}
 	if r.GitHubLease != nil {
 		gh, narrowed, err := r.applyGitHub(ctx, w, github)

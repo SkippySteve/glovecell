@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 )
 
 // RejectRefreshMaterial refuses an operator model Secret that carries a refresh token.
@@ -24,6 +26,10 @@ func RejectRefreshMaterial(data map[string][]byte) error {
 		case "access-token", "chatgpt-account-id", "chatgpt-plan-type", "expires-at":
 		case "provider-access":
 			if err := validateProviderAccess(data[key]); err != nil {
+				return err
+			}
+		case apiproviders.DocumentKey:
+			if _, err := apiproviders.ParseWorker(data[key]); err != nil {
 				return err
 			}
 		default:
@@ -127,13 +133,28 @@ func independentCodex(data map[string][]byte) bool {
 // gateway, and its removal never stops the project. Operator Codex grants
 // always carry the access-token, account and expiry keys as well, so they
 // never look brokered.
+//
+// The worker's API provider document (api_providers.go) is brokered in the
+// same sense: it carries only cell tokens and never makes model access
+// mandatory.
 func brokeredOnly(data map[string][]byte) bool {
-	if len(data) != 1 || len(data["provider-access"]) == 0 {
+	if len(data) == 0 {
 		return false
 	}
-	var grants map[string]json.RawMessage
-	if json.Unmarshal(data["provider-access"], &grants) != nil {
-		return false
+	for key, value := range data {
+		switch key {
+		case "provider-access":
+			var grants map[string]json.RawMessage
+			if len(value) == 0 || json.Unmarshal(value, &grants) != nil || grants == nil {
+				return false
+			}
+		case apiproviders.DocumentKey:
+			if len(value) == 0 {
+				return false
+			}
+		default:
+			return false
+		}
 	}
-	return grants != nil
+	return true
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/credentials"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/githubpolicy"
 )
@@ -139,7 +140,7 @@ func (h *runtimeHealth) check() bool {
 			return false
 		}
 	}
-	for _, key := range []string{"provider-access", BrokeredProviderKey, GitHubPolicyKey, GitHubAccessKey, "github-token", "muse-subscription-key"} {
+	for _, key := range []string{"provider-access", BrokeredProviderKey, GitHubPolicyKey, GitHubAccessKey, "github-token", "muse-subscription-key", apiproviders.DocumentKey} {
 		raw, err := os.ReadFile(filepath.Join(h.dir, key))
 		if errors.Is(err, os.ErrNotExist) && !h.seen[key] {
 			continue
@@ -166,6 +167,8 @@ func (h *runtimeHealth) check() bool {
 			}
 		case GitHubAccessKey:
 			_, err = ParseGitHubLease(raw)
+		case apiproviders.DocumentKey:
+			_, err = apiproviders.ParseGateway(raw)
 		default:
 			err = credentials.Usable(raw)
 		}

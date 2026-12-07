@@ -237,6 +237,9 @@ func (s *Server) Handler() (http.Handler, error) {
 		}
 		writeJSON(w, out)
 	})
+	mux.HandleFunc("GET /api/v1/api-providers", s.listAPIProviders)
+	mux.HandleFunc("PUT /api/v1/api-providers/{id}", s.putAPIProvider)
+	mux.HandleFunc("DELETE /api/v1/api-providers/{id}", s.deleteAPIProvider)
 	mux.HandleFunc("POST /api/v1/workspaces/{name}/providers", s.addProvider)
 	mux.HandleFunc("DELETE /api/v1/workspaces/{name}/providers/{provider}", s.removeProvider)
 	mux.HandleFunc("PUT /api/v1/workspaces/{name}/github", s.setGitHub)
