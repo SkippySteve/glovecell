@@ -6,6 +6,10 @@ operator's own subscriptions. The login never enters the sandbox, and Claude's
 subscription token never enters it either (see cell tokens below). Each project opts in per provider, the default is off, and
 an operator can revoke one provider for one project while it runs.
 
+Hosted models behind an OpenAI-compatible API, each with its own API key, are
+[API-key providers](api-providers.md): the operator adds them in the console
+and projects use them through OpenCode.
+
 GitHub has its own broker, where the credential never enters the sandbox at
 all and the project proxy enforces a per-request policy: see
 [GitHub brokering](design/github-brokering.md).

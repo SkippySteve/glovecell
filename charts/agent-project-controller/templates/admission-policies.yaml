@@ -243,8 +243,9 @@ spec:
         has(object.spec.providers) != has(oldObject.spec.providers) ||
         (has(object.spec.providers) && object.spec.providers != oldObject.spec.providers)
   validations:
-    - expression: "!has(object.spec.providers) || size(object.spec.providers) == 0 || params.data.providersEnabled == 'true'"
-      message: Brokered providers are not configured on this controller; remove spec.providers.
+    # API-key providers (api-<id>) need no lease source; brokered ones do.
+    - expression: "!has(object.spec.providers) || params.data.providersEnabled == 'true' || object.spec.providers.all(p, p.name.startsWith('api-'))"
+      message: Brokered providers are not configured on this controller; remove the brokered entries from spec.providers.
       reason: Forbidden
 {{- range $name := list "workspace-name" "workspace-repositories" "workspace-https" "workspace-lan-hosts" "workspace-providers" }}
 ---

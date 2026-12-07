@@ -4,6 +4,8 @@ The workspace image includes stock Grok Build 1.0.46, Cursor CLI
 2026.10.19-6bbf2c4 and Muse Code 1.4.7-R6101.1. T3 uses the Grok and Cursor
 launchers through its native integrations. Muse runs in the project terminal.
 These are client installations, not evidence of usable provider accounts.
+OpenCode 2.4.5 serves [API-key providers](api-providers.md); its launcher
+reads `/run/model/api-providers` instead of `provider-access`.
 
 The trusted backend projects a `provider-access` JSON field in the existing
 read-only `model-access` Secret. It contains entries named `grok`, `cursor` and

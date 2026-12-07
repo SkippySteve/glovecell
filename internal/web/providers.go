@@ -9,6 +9,7 @@ import (
 	"time"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/proxy"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -43,10 +44,6 @@ func (s *Server) addProvider(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.Providers == nil {
-		http.Error(w, "brokered providers are off on this controller; set PROVIDER_LEASES_SECRET", http.StatusForbidden)
-		return
-	}
 	var request struct {
 		ResourceVersion string `json:"resourceVersion"`
 		Name            string `json:"name"`
@@ -55,9 +52,21 @@ func (s *Server) addProvider(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name and resourceVersion required", http.StatusBadRequest)
 		return
 	}
-	if _, known := proxy.BrokeredProviders[request.Name]; !known {
-		http.Error(w, "unsupported provider", http.StatusBadRequest)
-		return
+	if id, isAPI := apiproviders.ParseProviderName(request.Name); isAPI {
+		// API-key providers need no lease source, only a stored endpoint.
+		if _, _, err := s.apiProviders().Get(r.Context(), id); err != nil {
+			http.Error(w, "unknown API provider; add it under API providers first", http.StatusNotFound)
+			return
+		}
+	} else {
+		if s.Providers == nil {
+			http.Error(w, "brokered providers are off on this controller; set PROVIDER_LEASES_SECRET", http.StatusForbidden)
+			return
+		}
+		if _, known := proxy.BrokeredProviders[request.Name]; !known {
+			http.Error(w, "unsupported provider", http.StatusBadRequest)
+			return
+		}
 	}
 	obj, ok := s.lanProject(w, r, request.ResourceVersion)
 	if !ok {

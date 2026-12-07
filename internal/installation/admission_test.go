@@ -275,6 +275,16 @@ func TestAdmissionPoliciesOnAPIServer(t *testing.T) {
 	if err = c.Create(ctx, workspace(func(w *api.ProjectWorkspace) { w.Spec.Providers = []api.ProviderGrant{{Name: "grok"}} })); err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("providers accepted after they were turned off: %v", err)
 	}
+	// API-key providers need no lease source, but one brokered entry beside
+	// them is still refused.
+	if err = c.Create(ctx, workspace(func(w *api.ProjectWorkspace) { w.Spec.Providers = []api.ProviderGrant{{Name: "api-models"}} })); err != nil {
+		t.Fatalf("API provider refused while brokered providers are off: %v", err)
+	}
+	if err = c.Create(ctx, workspace(func(w *api.ProjectWorkspace) {
+		w.Spec.Providers = []api.ProviderGrant{{Name: "api-other"}, {Name: "cursor"}}
+	})); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("brokered provider accepted beside an API provider while off: %v", err)
+	}
 	update := func(mutate func(*api.ProjectWorkspace)) error {
 		w := &api.ProjectWorkspace{}
 		if err := c.Get(ctx, client.ObjectKeyFromObject(granted), w); err != nil {
