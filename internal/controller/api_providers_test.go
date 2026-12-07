@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/proxy"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const testAPIKey = "sk-real-provider-key-0123456789"
@@ -106,7 +108,7 @@ func TestAPIProviderGrantSwapAndRevoke(t *testing.T) {
 	if g := gateway["models"]; g.Host != "api.models.example" || g.PathPrefix != "/v1/" || g.CellToken != entry.Token {
 		t.Fatalf("gateway document = %#v", gateway)
 	}
-	if string(proxyCA[apiproviders.GatewayKeyFile("models")]) != testAPIKey+"-models" || proxyCA[apiproviders.GatewayKeyFile("other")] != nil {
+	if key, err := apiproviders.ParseGatewayKey(proxyCA[apiproviders.GatewayKeyFile("models")], gateway["models"]); err != nil || string(key) != testAPIKey+"-models" || proxyCA[apiproviders.GatewayKeyFile("other")] != nil {
 		t.Fatal("proxy key material is wrong or includes an endpoint the project did not opt into")
 	}
 	if proxyCA[proxy.BrokeredProviderKey] != nil {
@@ -136,7 +138,7 @@ func TestAPIProviderGrantSwapAndRevoke(t *testing.T) {
 	if !proxyPodExists(t, r, w) {
 		t.Fatal("key rotation restarted the proxy")
 	}
-	if string(secretData(t, r, w, "proxy-ca")[apiproviders.GatewayKeyFile("models")]) != testAPIKey+"-rotated" {
+	if key, _ := apiproviders.ParseGatewayKey(secretData(t, r, w, "proxy-ca")[apiproviders.GatewayKeyFile("models")], gateway["models"]); string(key) != testAPIKey+"-rotated" {
 		t.Fatal("rotated key did not reach the proxy")
 	}
 	if w2, _ := apiproviders.ParseWorker(secretData(t, r, w, "model-access")[apiproviders.DocumentKey]); w2["models"].Token != entry.Token {
@@ -146,7 +148,7 @@ func TestAPIProviderGrantSwapAndRevoke(t *testing.T) {
 	// Moving the endpoint to another path narrows the route: the proxy restarts.
 	moved := modelsEndpoint
 	moved.BaseURL = "https://api.models.example/v2"
-	if _, err := r.apiProviderStore().Put(ctx, "models", moved, nil, "operator"); err != nil {
+	if _, err := r.apiProviderStore().Put(ctx, "models", moved, []byte(testAPIKey+"-v2"), "operator"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ensure(ctx, w); err != nil {
@@ -234,5 +236,79 @@ func TestRefusedPolicyWithdrawsAPIProviders(t *testing.T) {
 	}
 	if secretData(t, r, w, "model-access") != nil || providerHostsOf(t, r, w) != nil {
 		t.Fatal("blocked project kept API provider access")
+	}
+}
+
+func TestAPIProviderHostReserved(t *testing.T) {
+	cfg := proxy.Config{
+		Rules:        []api.HTTPSRule{{Host: "*.models.example", Methods: []string{"GET"}, Paths: []string{"/"}}, {Host: "git.example.com", Methods: []string{"GET"}, Paths: []string{"/"}}},
+		PrivateHosts: []string{"reader.internal.example"},
+	}
+	for _, host := range []string{"api.models.example", "git.example.com", "reader.internal.example", "api.github.com", "api.anthropic.com", "api.meta.ai"} {
+		if !hostReserved(cfg, host) {
+			t.Errorf("%s may be taken over by an API provider", host)
+		}
+	}
+	if hostReserved(cfg, "inference.other.example") {
+		t.Error("a free host was reserved")
+	}
+}
+
+// failingEndpointReads fails reads of API provider Secrets while fail is set.
+type failingEndpointReads struct {
+	client.Client
+	fail *bool
+}
+
+func (f failingEndpointReads) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if *f.fail && strings.HasPrefix(key.Name, apiproviders.SecretName("")) {
+		return errors.New("apiserver unavailable")
+	}
+	return f.Client.Get(ctx, key, obj, opts...)
+}
+
+func TestAPIProviderTransientReadKeepsAccess(t *testing.T) {
+	ctx := context.Background()
+	r, w := apiFixture(t, map[string]apiproviders.Endpoint{"models": modelsEndpoint}, "api-models")
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	proxyPod(t, r, w)
+	fail := true
+	r.Client = failingEndpointReads{Client: r.Client, fail: &fail}
+	if err := r.ensure(ctx, w); err == nil {
+		t.Fatal("a failed endpoint read was treated as success")
+	}
+	fail = false
+	if !proxyPodExists(t, r, w) || secretData(t, r, w, "model-access") == nil || providerHostsOf(t, r, w) == nil {
+		t.Fatal("a failed read withdrew the endpoint or restarted the proxy")
+	}
+}
+
+func TestAPIProviderGrantDoesNotMaskLegacyRevocation(t *testing.T) {
+	ctx := context.Background()
+	r, w := apiFixture(t, map[string]apiproviders.Endpoint{"models": modelsEndpoint}, "api-models")
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	// The project once had a mandatory operator grant, which the operator
+	// then revoked by deleting model-access.
+	ledger, err := r.state(ctx, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger.Data["model-access-required"] = []byte("true")
+	if err = r.Update(ctx, ledger); err != nil {
+		t.Fatal(err)
+	}
+	access := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "model-access", Namespace: namespace(w)}}
+	if err = r.Delete(ctx, access); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.ensure(ctx, w); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Fatal("an API grant recreated model access after a revocation:", err)
+	}
+	if secretData(t, r, w, "model-access") != nil {
+		t.Fatal("model-access was recreated")
 	}
 }

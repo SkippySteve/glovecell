@@ -80,6 +80,18 @@ func (s *Server) addProvider(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, request.Name+" is already enabled for this project", http.StatusConflict)
 		return
 	}
+	if _, isAPI := apiproviders.ParseProviderName(request.Name); isAPI {
+		n := 0
+		for _, p := range obj.Spec.Providers {
+			if _, ok := apiproviders.ParseProviderName(p.Name); ok {
+				n++
+			}
+		}
+		if n >= apiproviders.MaxPerProject {
+			http.Error(w, fmt.Sprintf("a project may use at most %d API providers; revoke one first", apiproviders.MaxPerProject), http.StatusConflict)
+			return
+		}
+	}
 	now := metav1.NewTime(time.Now().UTC().Truncate(time.Second))
 	grant := api.ProviderGrant{Name: request.Name, AddedBy: actor, AddedAt: &now}
 	obj.Spec.Providers = append(obj.Spec.Providers, grant)

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 DOCUMENT = Path('/run/model/api-providers')
 BINARY = '/opt/opencode/opencode'
@@ -84,12 +85,17 @@ def environment(env, path):
 
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(path.name + '.tmp')
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, 'w') as handle:
-        json.dump(value, handle, indent=2)
-        handle.write('\n')
-    os.replace(temporary, path)
+    # A unique temporary file, so two launchers starting at once never write
+    # into each other's half-finished config.
+    descriptor, temporary = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'w') as handle:
+            json.dump(value, handle, indent=2)
+            handle.write('\n')
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def main():

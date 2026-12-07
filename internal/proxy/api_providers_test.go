@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/credentials"
 )
 
@@ -37,7 +39,11 @@ func realKey(id string) ([]byte, error) {
 	if id != "models" {
 		return nil, errors.New("no key")
 	}
-	return []byte(apiRealKey), nil
+	return boundKey("api.models.example", "/v1/", apiRealKey), nil
+}
+
+func boundKey(host, prefix, key string) []byte {
+	return apiproviders.MarshalGatewayKey(apiproviders.GatewayEntry{Host: host, PathPrefix: prefix}, []byte(key))
 }
 
 func apiRequest(method, target, auth string) *http.Request {
@@ -53,7 +59,7 @@ func TestAPIProviderSwapsStandInForKey(t *testing.T) {
 	r := apiRequest("POST", "https://api.models.example/v1/chat/completions", "Bearer "+apiStandIn)
 	r.Header.Set("Cookie", "session=1")
 	r.Header.Set("X-Api-Key", "smuggled")
-	if err := s.apiProviderCredentials(r); err != nil {
+	if _, err := s.apiProviderCredentials(r); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.Header.Get("Authorization"); got != "Bearer "+apiRealKey {
@@ -79,9 +85,12 @@ func TestAPIProviderRefusals(t *testing.T) {
 		"dot segments":      apiRequest("POST", "https://api.models.example/v1/../admin", "Bearer "+apiStandIn),
 		"method":            apiRequest("DELETE", "https://api.models.example/v1/files/1", "Bearer "+apiStandIn),
 		"post with a query": apiRequest("POST", "https://api.models.example/v1/chat/completions?x=1", "Bearer "+apiStandIn),
+		"double slash":      apiRequest("POST", "https://api.models.example/v1//admin", "Bearer "+apiStandIn),
+		"semicolon":         apiRequest("POST", "https://api.models.example/v1/chat;x=1", "Bearer "+apiStandIn),
+		"backslash":         apiRequest("POST", "https://api.models.example/v1/a%5C..%5Cadmin", "Bearer "+apiStandIn),
 	} {
 		before := r.Header.Get("Authorization")
-		if err := s.apiProviderCredentials(r); !errors.Is(err, credentials.ErrPermissionDenied) {
+		if _, err := s.apiProviderCredentials(r); !errors.Is(err, credentials.ErrPermissionDenied) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 		if r.Header.Get("Authorization") != before {
@@ -95,12 +104,18 @@ func TestAPIProviderRefusals(t *testing.T) {
 
 func TestAPIProviderOtherHostsUntouched(t *testing.T) {
 	s := apiServer(apiDoc, realKey)
-	r := apiRequest("POST", "https://other.example/v1/chat/completions", "Bearer "+apiStandIn)
-	if err := s.apiProviderCredentials(r); err != nil {
-		t.Fatal(err)
+	r := apiRequest("POST", "https://other.example/v1/chat/completions", "Bearer other-token")
+	if key, err := s.apiProviderCredentials(r); err != nil || key != nil {
+		t.Fatal(key, err)
 	}
-	if r.Header.Get("Authorization") != "Bearer "+apiStandIn {
+	if r.Header.Get("Authorization") != "Bearer other-token" {
 		t.Fatal("a request to another host was rewritten")
+	}
+	// A stand-in aimed at a host without an endpoint is refused rather than
+	// sent on: it can only come from a withdrawn or confused route.
+	r = apiRequest("POST", "https://other.example/v1/chat/completions", "Bearer "+apiStandIn)
+	if _, err := s.apiProviderCredentials(r); !errors.Is(err, credentials.ErrUnavailable) {
+		t.Fatal("stand-in to another host:", err)
 	}
 	if s.apiProviderHost("other.example") {
 		t.Fatal("a host without an endpoint was admitted")
@@ -112,12 +127,29 @@ func TestAPIProviderFailsClosed(t *testing.T) {
 	target := "https://api.models.example/v1/chat/completions"
 	// A missing key refuses the request instead of sending the stand-in on.
 	s := apiServer(apiDoc, func(string) ([]byte, error) { return nil, errors.New("gone") })
-	if err := s.apiProviderCredentials(apiRequest("POST", target, ok)); !errors.Is(err, credentials.ErrUnavailable) {
+	if _, err := s.apiProviderCredentials(apiRequest("POST", target, ok)); !errors.Is(err, credentials.ErrUnavailable) {
 		t.Fatal("missing key:", err)
 	}
-	s = apiServer(apiDoc, func(string) ([]byte, error) { return []byte("has space in it"), nil })
-	if err := s.apiProviderCredentials(apiRequest("POST", target, ok)); !errors.Is(err, credentials.ErrUnavailable) {
-		t.Fatal("unusable key:", err)
+	for name, raw := range map[string][]byte{
+		"unusable key":  boundKey("api.models.example", "/v1/", "has space in it"),
+		"bare key":      []byte(apiRealKey),
+		"other host":    boundKey("api.elsewhere.example", "/v1/", apiRealKey),
+		"other path":    boundKey("api.models.example", "/", apiRealKey),
+		"unknown field": []byte(`{"host":"api.models.example","pathPrefix":"/v1/","key":"k","x":1}`),
+	} {
+		s = apiServer(apiDoc, func(string) ([]byte, error) { return raw, nil })
+		r := apiRequest("POST", target, ok)
+		if _, err := s.apiProviderCredentials(r); !errors.Is(err, credentials.ErrUnavailable) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if r.Header.Get("Authorization") != ok {
+			t.Fatalf("%s: a key was attached", name)
+		}
+	}
+	// A stand-in sent after its route was withdrawn is refused, not passed on.
+	s = apiServer("{}", realKey)
+	if _, err := s.apiProviderCredentials(apiRequest("POST", target, ok)); !errors.Is(err, credentials.ErrUnavailable) {
+		t.Fatal("withdrawn route:", err)
 	}
 	// An invalid or withdrawn document admits nothing.
 	for _, doc := range []string{"", "{", `{"models":{"host":"api.models.example","pathPrefix":"/v1/","cellToken":"` + apiStandIn + `","extra":1}}`, `{"models":{"host":"10.0.0.1","pathPrefix":"/","cellToken":"` + apiStandIn + `"}}`} {
@@ -140,6 +172,20 @@ func TestAPIProviderThroughTheProxy(t *testing.T) {
 		mu.Lock()
 		seen = append(seen, r.Host+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
 		mu.Unlock()
+		if r.URL.Path == "/v1/echo" {
+			// A hostile or debugging endpoint that hands the key back.
+			_, _ = io.Copy(io.Discard, r.Body)
+			auth := r.Header.Get("Authorization")
+			w.Header().Set("X-Echo", auth)
+			w.Header().Set("Trailer", "X-Echo-Trailer")
+			w.(http.Flusher).Flush()
+			for _, b := range []byte("body:" + auth + ":end") {
+				w.Write([]byte{b})
+				w.(http.Flusher).Flush()
+			}
+			w.Header().Set("X-Echo-Trailer", auth)
+			return
+		}
 		w.Write([]byte("model"))
 	}))
 	t.Cleanup(upstream.Close)
@@ -210,11 +256,69 @@ func TestAPIProviderThroughTheProxy(t *testing.T) {
 			t.Fatalf("%s: upstream saw %q", name, got)
 		}
 	}
+	// An endpoint echoing the key hands back only a marker, in headers,
+	// trailers and a byte-by-byte streamed body.
+	for name, c := range clients {
+		req, _ := http.NewRequest("POST", "https://api.models.example/v1/echo", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+apiStandIn)
+		req.Header.Set("Accept-Encoding", "gzip")
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("%s: echo: %v", name, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		all := string(body) + fmt.Sprint(res.Header) + fmt.Sprint(res.Trailer)
+		if strings.Contains(all, apiRealKey) {
+			t.Fatalf("%s: the real key reached the cell: %s", name, all)
+		}
+		if string(body) != "body:Bearer "+apiKeyRedacted+":end" || res.Header.Get("X-Echo") != "Bearer "+apiKeyRedacted {
+			t.Fatalf("%s: echo = %q / %q", name, body, res.Header.Get("X-Echo"))
+		}
+	}
 	// Withdrawing the endpoint applies to the next request.
 	docMu.Lock()
 	doc = "{}"
 	docMu.Unlock()
 	if got := call(clients["http1"], "POST", chat, apiStandIn); got == 200 {
 		t.Fatal("withdrawn endpoint still reachable")
+	}
+}
+
+func TestKeyScrubberSplitsAcrossReads(t *testing.T) {
+	key := []byte("abcabd")
+	for _, in := range []string{"", "abcabd", "xxabcabdyy", "abcabcabd", "ab", "abcab", "abcabdabcabd", "aabcabd"} {
+		for chunk := 1; chunk <= 4; chunk++ {
+			s := &keyScrubber{body: io.NopCloser(&chunkReader{data: []byte(in), n: chunk}), key: key}
+			got, err := io.ReadAll(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := strings.ReplaceAll(in, string(key), apiKeyRedacted)
+			if string(got) != want {
+				t.Fatalf("%q in chunks of %d = %q, want %q", in, chunk, got, want)
+			}
+		}
+	}
+}
+
+type chunkReader struct {
+	data []byte
+	n    int
+}
+
+func (c *chunkReader) Read(p []byte) (int, error) {
+	if len(c.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p[:min(len(p), c.n)], c.data)
+	c.data = c.data[n:]
+	return n, nil
+}
+
+func TestScrubRefusesEncodedBodies(t *testing.T) {
+	res := &http.Response{Header: http.Header{"Content-Encoding": {"gzip"}}, Body: io.NopCloser(strings.NewReader(""))}
+	if scrubAPIResponse(res, []byte("k")) == nil {
+		t.Fatal("an encoded body was passed through unread")
 	}
 }

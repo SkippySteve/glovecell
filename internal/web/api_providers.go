@@ -1,10 +1,17 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 )
 
@@ -80,15 +87,71 @@ func (s *Server) deleteAPIProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	err := s.apiProviders().Delete(r.Context(), id)
+	if err := apiproviders.ValidID(id); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// Revoke every project's grant first, so an endpoint added later under
+	// the same id starts with no projects. A failure leaves the endpoint in
+	// place and the delete can simply be retried.
+	revoked, err := s.revokeAPIGrants(r.Context(), apiproviders.ProviderName(id), actor)
+	if err != nil {
+		slog.WarnContext(r.Context(), "API provider grants not revoked", "provider", apiproviders.ProviderName(id), "error", err.Error())
+		http.Error(w, "could not revoke this provider from every project; nothing was deleted, retry", http.StatusConflict)
+		return
+	}
+	err = s.apiProviders().Delete(r.Context(), id)
 	switch {
-	case errors.Is(err, apiproviders.ErrNotFound):
+	case errors.Is(err, apiproviders.ErrNotFound) && len(revoked) == 0:
 		http.Error(w, "API provider not found", http.StatusNotFound)
 		return
-	case err != nil:
+	case err != nil && !errors.Is(err, apiproviders.ErrNotFound):
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	slog.InfoContext(r.Context(), "API provider deleted", "provider", apiproviders.ProviderName(id), "actor", actor)
-	writeJSON(w, map[string]string{"deleted": id})
+	slog.InfoContext(r.Context(), "API provider deleted", "provider", apiproviders.ProviderName(id), "revoked_from", len(revoked), "actor", actor)
+	writeJSON(w, map[string]any{"deleted": id, "revokedFrom": revoked})
+}
+
+// revokeAPIGrants removes grant name from every project that has it, with
+// the same audit record as a revoke on the project page.
+func (s *Server) revokeAPIGrants(ctx context.Context, name, actor string) ([]string, error) {
+	list := &api.ProjectWorkspaceList{}
+	if err := s.Client.List(ctx, list, client.InNamespace(s.Namespace)); err != nil {
+		return nil, err
+	}
+	revoked := []string{}
+	for i := range list.Items {
+		if !slices.ContainsFunc(list.Items[i].Spec.Providers, func(p api.ProviderGrant) bool { return p.Name == name }) {
+			continue
+		}
+		key := client.ObjectKeyFromObject(&list.Items[i])
+		var obj *api.ProjectWorkspace
+		err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			obj = &api.ProjectWorkspace{}
+			if err := s.Client.Get(ctx, key, obj); err != nil {
+				return err
+			}
+			obj.Spec.Providers = slices.DeleteFunc(obj.Spec.Providers, func(p api.ProviderGrant) bool { return p.Name == name })
+			if len(obj.Spec.Providers) == 0 {
+				obj.Spec.Providers = nil
+			}
+			if obj.Annotations == nil {
+				obj.Annotations = map[string]string{}
+			}
+			obj.Annotations["projects.agentwork.dev/requested-by"] = actor
+			return s.Client.Update(ctx, obj)
+		})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return revoked, err
+		}
+		if err := s.providerAudit(ctx, obj, "provider-revoked", name, actor); err != nil {
+			return revoked, err
+		}
+		revoked = append(revoked, obj.Name)
+	}
+	return revoked, nil
 }

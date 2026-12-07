@@ -260,6 +260,11 @@ func (s *Server) dial(ctx context.Context, network, address string) (net.Conn, e
 	if e != nil || len(ips) == 0 {
 		return nil, errors.New("upstream resolution failed")
 	}
+	// An API provider's key goes only to public addresses, whatever other
+	// exception names the host.
+	if private && s.apiProviderHost(host) {
+		private = false
+	}
 	if !private {
 		for _, ip := range ips {
 			if !PublicIP(ip) {
@@ -502,6 +507,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.URL.Host = host
 		req.Host = host
 		dropHopHeaders(req.Header)
+		var apiKey []byte
 		if call != nil {
 			call.inject(req)
 		} else {
@@ -530,7 +536,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeError(conn, credentials.Status(e), "Muse subscription authorization unavailable")
 				return
 			}
-			if e = s.apiProviderCredentials(req); e != nil {
+			if apiKey, e = s.apiProviderCredentials(req); e != nil {
 				traceRequestStatus(host, req, credentials.Status(e))
 				req.Body.Close()
 				countRequest(r.Context(), "provider_denied", credentials.Status(e))
@@ -551,6 +557,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.finishGitHub(call, res.StatusCode, nil)
+		if apiKey != nil && scrubAPIResponse(res, apiKey) != nil {
+			res.Body.Close()
+			cancel()
+			countRequest(r.Context(), "upstream_error", 502)
+			writeError(conn, 502, "API provider response could not be inspected")
+			return
+		}
 		traceRequestStatus(host, req, res.StatusCode)
 		countRequest(r.Context(), "forwarded", res.StatusCode)
 		dropHopHeaders(res.Header)
@@ -629,6 +642,7 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 			forward.URL.Host = host
 			forward.Host = host
 			dropHopHeaders(forward.Header)
+			var apiKey []byte
 			if call != nil {
 				call.inject(forward)
 			} else {
@@ -653,7 +667,9 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 					http.Error(w, "Muse subscription authorization unavailable", credentials.Status(err))
 					return
 				}
-				if err := s.apiProviderCredentials(forward); err != nil {
+				key, err := s.apiProviderCredentials(forward)
+				apiKey = key
+				if err != nil {
 					traceRequestStatus(host, req, credentials.Status(err))
 					countRequest(ctx, "provider_denied", credentials.Status(err))
 					http.Error(w, "API provider authorization unavailable", credentials.Status(err))
@@ -671,9 +687,14 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 				return
 			}
 			s.finishGitHub(call, res.StatusCode, nil)
+			defer res.Body.Close()
+			if apiKey != nil && scrubAPIResponse(res, apiKey) != nil {
+				countRequest(ctx, "upstream_error", 502)
+				http.Error(w, "API provider response could not be inspected", http.StatusBadGateway)
+				return
+			}
 			traceRequestStatus(host, req, res.StatusCode)
 			countRequest(ctx, "forwarded", res.StatusCode)
-			defer res.Body.Close()
 			dropHopHeaders(res.Header)
 			for key, values := range res.Header {
 				for _, value := range values {

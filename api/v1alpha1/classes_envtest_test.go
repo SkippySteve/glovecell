@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -159,5 +160,22 @@ func TestCRDClassValidation(t *testing.T) {
 	plain.Spec.Providers = []ProviderGrant{{Name: "grok", ProviderClassName: "Bad_Name"}}
 	if e = c.Update(ctx, plain); !apierrors.IsInvalid(e) {
 		t.Error("invalid providerClassName accepted", e)
+	}
+
+	// API-key providers: no class, and at most eight per project.
+	plain.Spec.Providers = []ProviderGrant{{Name: "api-models", ProviderClassName: "grok"}}
+	if e = c.Update(ctx, plain); !apierrors.IsInvalid(e) {
+		t.Error("providerClassName accepted on an API-key provider", e)
+	}
+	plain.Spec.Providers = []ProviderGrant{{Name: "grok"}}
+	for i := range 9 {
+		plain.Spec.Providers = append(plain.Spec.Providers, ProviderGrant{Name: fmt.Sprintf("api-m%d", i)})
+	}
+	if e = c.Update(ctx, plain); !apierrors.IsInvalid(e) {
+		t.Error("nine API-key providers accepted", e)
+	}
+	plain.Spec.Providers = plain.Spec.Providers[:9]
+	if e = c.Update(ctx, plain); e != nil {
+		t.Error("eight API-key providers and grok refused", e)
 	}
 }
