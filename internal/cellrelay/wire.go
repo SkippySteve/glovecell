@@ -243,7 +243,7 @@ func (r *Relay) reduceLogs(b []byte) error {
 				eventName = a["event.name"]
 			}
 			r.keepEvent(scopeName, eventName, a["success"])
-			return nil
+			return r.keepHistory(scopeName, eventName, f.bytes)
 		})
 	}, 1, 2)
 }
