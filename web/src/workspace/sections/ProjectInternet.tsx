@@ -65,7 +65,7 @@ function OwnRules({p, now}: {p: Project; now: number}) {
         <Button size="small" variant="secondary" buttonType="destructive" onClick={() => change(state.rules.filter(x => x !== r))}>Remove</Button>
       </> : undefined}
       detail={r => canEdit && editing === r.key ? <RuleEditor rule={r} disabled={false} onChange={next => change(state.rules.map(x => x.key === r.key ? next : x))} onRemove={() => change(state.rules.filter(x => x !== r))} /> : null}
-      initiallyOpen={undefined}
+      openRow={editing === null ? '' : String(editing)}
       empty={{title: 'No rules of its own.', hint: canEdit ? 'Add a destination for a tool that needs one host, or choose a level above.' : 'Choose a level above. To add exact hosts, pause the sandbox first.'}}
       footer={canEdit && dirty ? <div className="actions"><Button variant="primary" disabled={saving} onClick={save}>Save rules</Button><Button variant="tertiary" onClick={discard}>Discard changes</Button></div> : null}
     />
