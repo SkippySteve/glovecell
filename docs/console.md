@@ -195,6 +195,13 @@ whole host. Both may use `*`:
   the path is still a prefix: `/repos/*/issues` allows `/repos/a/issues/7` but
   not `/repos/a/b/issues`. `**` is refused.
 
+Tick **WEBSOCKET** on a destination to let the agent open WebSockets (live
+two-way connections, such as a browser terminal) to its hosts and paths.
+`GET` alone does not allow them. The proxy checks the opening request but
+cannot see the messages that follow, each connection closes after an hour,
+and hosts where the proxy adds a credential (GitHub, model providers) never
+accept them (docs/security.md).
+
 A denied host inside a wildcard (the platform's `deny.always` list) stays
 denied. Registry presets expand to download hosts and do not restrict package
 names or versions. Removing every optional rule denies additional HTTPS access.
