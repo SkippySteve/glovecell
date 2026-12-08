@@ -127,7 +127,8 @@ func pathSafe(path string) bool {
 }
 
 func Allowed(c Config, host, method, path string) bool {
-	if !pathSafe(path) {
+	// WEBSOCKET is a rule marker, never a request method (websocket.go).
+	if method == WebSocketMethod || !pathSafe(path) {
 		return false
 	}
 	// Platform deny, then platform allow, then project rules (APC #106).
@@ -817,7 +818,8 @@ func Run(ctx context.Context) error {
 			return e
 		}
 	}
-	server := &http.Server{Addr: ":3128", Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
+	// Tunnels (and WebSockets) inherit ctx, so shutting down Run ends them too.
+	server := &http.Server{Addr: ":3128", Handler: s, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
 	control := &http.Server{Addr: ControlAddress, Handler: s.ControlHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
 	listener, err := net.Listen("tcp", ControlAddress)
 	if err != nil {

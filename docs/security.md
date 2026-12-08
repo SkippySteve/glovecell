@@ -86,7 +86,8 @@ The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and H
 
 WebSockets are the one exception to per-request inspection, and only where a project rule opts in with the `WEBSOCKET` method; `GET` never implies it. The proxy checks the HTTP/1.1 handshake like any request (host, path, authority, no escapes or dot segments, a well-formed RFC 6455 key, no body) and then relays the upgraded stream both ways without reading it. That stream is a long-lived two-way channel to an allowed host: anything the agent could send in a request body it can send there, and the proxy records only the handshake. To bound it, the proxy:
 
-- never adds a credential to a WebSocket: GitHub, brokered and API-key provider hosts, Muse and the reader refuse upgrades even with a rule;
+- never adds a credential to a WebSocket: GitHub, brokered and API-key provider hosts, Muse and the reader refuse upgrades even with a rule, vendor telemetry endpoints stay POST-only, and a handshake carrying an API-provider stand-in token is refused;
+- verifies the upstream's `Sec-WebSocket-Accept` before relaying anything. The handshake is a GET to the upstream, so it can have the same side effects there as a GET; if the upstream answers it without upgrading, that answer reaches the agent only when a rule also allows `GET` on that path;
 - allows at most 8 open WebSockets per sandbox and closes each after one hour (clients reconnect), or at once when the proxy enters recovery or restarts for a policy change;
 - does not advertise HTTP/2 WebSockets (RFC 8441), so clients use HTTP/1.1, the only path with this gate.
 

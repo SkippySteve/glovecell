@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -41,7 +43,7 @@ func webSocketHandshake(req *http.Request) bool {
 	upgrade := req.Header.Values("Upgrade")
 	keys := req.Header.Values("Sec-WebSocket-Key")
 	if req.Method != http.MethodGet || req.ProtoMajor != 1 || req.ProtoMinor != 1 || len(upgrade) != 1 || !strings.EqualFold(strings.TrimSpace(upgrade[0]), "websocket") ||
-		!httpguts.HeaderValuesContainsToken(req.Header["Connection"], "upgrade") || req.Header.Get("Sec-WebSocket-Version") != "13" || len(keys) != 1 ||
+		!httpguts.HeaderValuesContainsToken(req.Header["Connection"], "upgrade") || len(req.Header.Values("Sec-WebSocket-Version")) != 1 || req.Header.Get("Sec-WebSocket-Version") != "13" || len(keys) != 1 ||
 		req.ContentLength != 0 || len(req.TransferEncoding) != 0 {
 		return false
 	}
@@ -49,10 +51,17 @@ func webSocketHandshake(req *http.Request) bool {
 	return err == nil && len(key) == 16
 }
 
+// webSocketAccept is the Sec-WebSocket-Accept value RFC 6455 requires for key.
+func webSocketAccept(key string) string {
+	sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
 // WebSocketAllowed reports whether a project rule with WEBSOCKET covers host
-// and path. Platform allows and reference rules never do.
+// and path. Platform allows and reference rules never do, and vendor
+// telemetry endpoints stay POST-only.
 func WebSocketAllowed(c Config, host, path string) bool {
-	if !pathSafe(path) || PlatformDenied(c.Platform, host) {
+	if !pathSafe(path) || PlatformDenied(c.Platform, host) || vendorTelemetryEndpoint(host, path) {
 		return false
 	}
 	for _, r := range c.Rules {
@@ -78,14 +87,26 @@ func (s *Server) credentialHost(host string) bool {
 }
 
 func (s *Server) webSocketRefused(host string, req *http.Request) bool {
-	return !webSocketHandshake(req) || targetMalformed(host, req) || s.credentialHost(host) || !WebSocketAllowed(s.Config, host, req.URL.Path)
+	return !webSocketHandshake(req) || targetMalformed(host, req) || s.credentialHost(host) || !WebSocketAllowed(s.Config, host, req.URL.Path) || carriesCellToken(req)
+}
+
+// carriesCellToken: an API-provider stand-in never leaves the proxy, even to
+// a host the agent may otherwise reach.
+func carriesCellToken(req *http.Request) bool {
+	for _, v := range req.Header.Values("Authorization") {
+		if strings.Contains(v, apiproviders.CellTokenPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // serveWebSocket handles one upgrade request on an HTTP/1.1 tunnel and, if the
 // upstream switches protocols, relays bytes both ways until either side
 // closes, the lifetime ends or the tunnel is cancelled.
 func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn, client *bufio.Reader, host string, req *http.Request) {
-	req.Body.Close()
+	// The body is never read or drained: a handshake has none, and a refused
+	// request ends the tunnel.
 	if s.webSocketRefused(host, req) {
 		traceRequestStatus(host, req, 403)
 		countRequest(ctx, "websocket_denied", 403)
@@ -120,7 +141,13 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 	defer res.Body.Close()
 	traceRequestStatus(host, req, res.StatusCode)
 	if res.StatusCode != http.StatusSwitchingProtocols {
-		// The upstream declined the upgrade: relay its answer as an ordinary response.
+		// The upstream declined the upgrade. Its answer is a GET response, so
+		// it reaches the worker only where a rule allows GET there.
+		if !Allowed(s.Config, host, http.MethodGet, req.URL.Path) {
+			countRequest(ctx, "websocket_declined", 502)
+			writeError(conn, 502, "upstream declined the WebSocket upgrade")
+			return
+		}
 		countRequest(ctx, "forwarded", res.StatusCode)
 		dropHopHeaders(res.Header)
 		res.Close = true
@@ -128,9 +155,10 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 		return
 	}
 	upstream, ok := res.Body.(io.ReadWriteCloser)
-	if !ok || !strings.EqualFold(res.Header.Get("Upgrade"), "websocket") {
+	accept := res.Header.Values("Sec-WebSocket-Accept")
+	if !ok || !strings.EqualFold(res.Header.Get("Upgrade"), "websocket") || len(accept) != 1 || accept[0] != webSocketAccept(req.Header.Get("Sec-WebSocket-Key")) {
 		countRequest(ctx, "upstream_error", 502)
-		writeError(conn, 502, "upstream switched to another protocol")
+		writeError(conn, 502, "upstream did not complete the WebSocket handshake")
 		return
 	}
 	header := res.Header.Clone()

@@ -157,6 +157,8 @@ func TestWebSocketRefused(t *testing.T) {
 		"old version":                       {"a.example.com", strings.Replace(handshake("a.example.com", "/ws", ""), "Version: 13", "Version: 8", 1)},
 		"request body":                      {"a.example.com", handshake("a.example.com", "/ws", "Content-Length: 3\r\n") + "abc"},
 		"platform deny":                     {"denied.example.com", handshake("denied.example.com", "/ws", "")},
+		"duplicate version":                 {"a.example.com", handshake("a.example.com", "/ws", "Sec-WebSocket-Version: 13\r\n")},
+		"cell token":                        {"a.example.com", handshake("a.example.com", "/ws", "Authorization: Bearer apc-api-standin\r\n")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if name == "platform deny" {
@@ -205,11 +207,50 @@ func TestWebSocketRefusedOnCredentialHosts(t *testing.T) {
 	}
 }
 
+// A declined upgrade is a GET response: it reaches the worker only where a
+// rule also allows GET.
 func TestWebSocketUpstreamDeclines(t *testing.T) {
-	h := newWSHarness(t, Config{Rules: []api.HTTPSRule{{Host: "a.example.com", Methods: []string{WebSocketMethod}, Paths: []string{"/"}}}},
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 404) }))
-	if status, _, _ := h.upgrade(t, "a.example.com", handshake("a.example.com", "/", "")); status != 404 {
-		t.Errorf("got %d want the upstream's 404", status)
+	declines := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "page body", 404) })
+	only := newWSHarness(t, Config{Rules: []api.HTTPSRule{{Host: "a.example.com", Methods: []string{WebSocketMethod}, Paths: []string{"/"}}}}, declines)
+	if status, _, _ := only.upgrade(t, "a.example.com", handshake("a.example.com", "/", "")); status != 502 {
+		t.Errorf("WEBSOCKET-only rule: got %d want 502", status)
+	}
+	both := newWSHarness(t, Config{Rules: []api.HTTPSRule{{Host: "a.example.com", Methods: []string{"GET", WebSocketMethod}, Paths: []string{"/"}}}}, declines)
+	if status, _, _ := both.upgrade(t, "a.example.com", handshake("a.example.com", "/", "")); status != 404 {
+		t.Errorf("GET and WEBSOCKET rule: got %d want the upstream's 404", status)
+	}
+}
+
+// An upstream that answers 101 without the right Sec-WebSocket-Accept never
+// gets a stream.
+func TestWebSocketBadAccept(t *testing.T) {
+	for name, accept := range map[string]string{"wrong": "Sec-WebSocket-Accept: AAAA\r\n", "missing": ""} {
+		h := newWSHarness(t, Config{Rules: []api.HTTPSRule{{Host: "a.example.com", Methods: []string{WebSocketMethod}, Paths: []string{"/"}}}},
+			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, rw, _ := w.(http.Hijacker).Hijack()
+				defer conn.Close()
+				rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + accept + "\r\n")
+				rw.Flush()
+				io.Copy(io.Discard, rw)
+			}))
+		if status, _, _ := h.upgrade(t, "a.example.com", handshake("a.example.com", "/", "")); status != 502 {
+			t.Errorf("%s accept: got %d want 502", name, status)
+		}
+	}
+}
+
+// WEBSOCKET is a rule marker: a request whose literal method is WEBSOCKET is
+// refused on both HTTP versions' shared check.
+func TestWebSocketLiteralMethodRefused(t *testing.T) {
+	h := newWSHarness(t, Config{Rules: []api.HTTPSRule{{Host: "a.example.com", Methods: []string{WebSocketMethod}, Paths: []string{"/"}}}}, echoUpgrade(nil))
+	conn, br := h.dial(t, "a.example.com")
+	io.WriteString(conn, "WEBSOCKET / HTTP/1.1\r\nHost: a.example.com\r\nContent-Length: 3\r\n\r\nabc")
+	res, err := http.ReadResponse(br, nil)
+	if err != nil || res.StatusCode != 403 {
+		t.Fatalf("literal WEBSOCKET method: %v %v", err, res)
+	}
+	if h.proxy.requestDenied("a.example.com", httptest.NewRequest(WebSocketMethod, "https://a.example.com/", nil)) != true {
+		t.Error("requestDenied allowed a literal WEBSOCKET method")
 	}
 }
 
@@ -253,6 +294,10 @@ func TestWebSocketMethodValidation(t *testing.T) {
 	}
 	if WebSocketAllowed(Config{Rules: []api.HTTPSRule{{Host: "a.example.com", Methods: []string{WebSocketMethod}, Paths: []string{"/"}, Source: "ref"}}}, "a.example.com", "/") {
 		t.Error("reference rule allowed WEBSOCKET")
+	}
+	// Vendor telemetry endpoints stay POST-only even under a matching rule.
+	if WebSocketAllowed(Config{Rules: []api.HTTPSRule{{Host: "ab.chatgpt.com", Methods: []string{WebSocketMethod}, Paths: []string{"/"}}}}, "ab.chatgpt.com", "/") {
+		t.Error("WEBSOCKET allowed on a telemetry endpoint")
 	}
 	// A WEBSOCKET-only rule does not allow ordinary requests.
 	if Allowed(ok, "a.example.com", "GET", "/") {
