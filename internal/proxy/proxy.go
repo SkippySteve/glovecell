@@ -88,11 +88,11 @@ func Validate(c Config) error {
 		if r.Source != "" {
 			continue // validateReference
 		}
-		if len(r.Host) > 253 || !dnsHost.MatchString(r.Host) || net.ParseIP(r.Host) != nil {
-			return errors.New("HTTPS rules require exact lowercase DNS hosts")
+		if err := validateRuleHost(r.Host); err != nil {
+			return err
 		}
 		if len(r.Methods) == 0 || len(r.Paths) == 0 {
-			return errors.New("HTTPS rule requires methods and literal path prefixes")
+			return errors.New("HTTPS rule requires methods and path prefixes")
 		}
 		for _, m := range r.Methods {
 			switch m {
@@ -102,8 +102,8 @@ func Validate(c Config) error {
 			}
 		}
 		for _, p := range r.Paths {
-			if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "%?*\\#") || strings.Contains(p, "..") || strings.Contains(p, "//") {
-				return errors.New("invalid HTTPS path prefix")
+			if err := validateRulePath(p); err != nil {
+				return err
 			}
 		}
 	}
@@ -142,7 +142,7 @@ func Allowed(c Config, host, method, path string) bool {
 			continue
 		}
 		for _, p := range r.Paths {
-			if path == p || p == "/" || strings.HasPrefix(path, strings.TrimSuffix(p, "/")+"/") {
+			if pathMatches(p, path) {
 				return true
 			}
 		}

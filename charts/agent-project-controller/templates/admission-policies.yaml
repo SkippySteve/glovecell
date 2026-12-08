@@ -148,18 +148,27 @@ spec:
         params.data.reservedHTTPSHosts.split(',').filter(h, h != '') +
         (has(object.spec.repositories) && object.spec.repositories.exists(p, p.host == 'github') ? ['github.com'] : [])
   validations:
+    # An exact host, or "*.domain" with at least two labels after "*." (one
+    # label below domain). The controller also refuses public suffixes
+    # ("*.co.uk"), which this shape check cannot see.
     - expression: >-
         variables.rules.all(r,
-          r.host.matches('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$') && !isIP(r.host))
-      message: HTTPS rules require exact lowercase DNS hosts; wildcards, IP addresses and empty or overlong labels are refused.
+          (r.host.matches('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$') ||
+           r.host.matches('^[*]\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$')) &&
+          !isIP(r.host))
+      message: HTTPS rules require lowercase DNS hosts or "*.domain" with at least two labels; IP addresses, other wildcards and empty or overlong labels are refused.
       reason: Invalid
+    # "*" matches within one segment; "**" is refused.
     - expression: >-
         variables.rules.all(r, r.paths.all(p,
-          !['%', '?', '*', '#', '\\', '..', '//'].exists(s, p.contains(s))))
-      message: "HTTPS paths are literal prefixes: no wildcards, patterns, queries, fragments, percent-encoding, backslashes, '..' or '//'."
+          !['%', '?', '**', '#', '\\', '..', '//'].exists(s, p.contains(s))))
+      message: "HTTPS paths are prefixes where * matches within one segment: no **, patterns, queries, fragments, percent-encoding, backslashes, '..' or '//'."
       reason: Invalid
-    - expression: "variables.rules.all(r, !(r.host in variables.reserved))"
-      message: Repository access is controller-managed; HTTPS rules cannot override Git-host permissions.
+    - expression: >-
+        variables.rules.all(r, !(r.host in variables.reserved) &&
+          !(r.host.startsWith('*.') && variables.reserved.exists(h,
+            h.indexOf('.') > 0 && h.substring(h.indexOf('.')) == r.host.substring(1))))
+      message: Repository access is controller-managed; HTTPS rules cannot override Git-host permissions, exactly or by wildcard.
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

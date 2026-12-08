@@ -47,7 +47,7 @@ function OwnRules({p, now}: {p: Project; now: number}) {
     <GrantTable<RuleDraft> title={`Own HTTPS rules (${state.rules.length})${dirty ? ', not saved' : ''}`} label="Own HTTPS rules" testId="own-rules" now={now}
       rows={state.rules} rowKey={r => String(r.key)} rowLabel={r => r.host || 'new destination'}
       intro={<>
-        <p>Exact hosts, methods and literal path prefixes this sandbox may use on top of its level; a path of / allows the whole host. Rules here make the level Custom.</p>
+        <p>Hosts, methods and path prefixes this sandbox may use on top of its level; a path of / allows the whole host. A host may be *.example.com (one label below it) and * in a path matches within one segment. Rules here make the level Custom.</p>
         {!canEdit && p.spec.desiredState !== 'Removed' ? <div className="callout-row"><Callout variant="neutral" title="Pause to change these rules" description="Own rules change only while the sandbox is paused; saving keeps it paused until Resume. The level above changes while it runs." />{p.spec.desiredState === 'Running' ? <LifecycleButton p={p} size="small" /> : null}</div> : null}
       </>}
       toolbar={canEdit ? <Button size="small" variant="secondary" onClick={add}>Add destination</Button> : null}

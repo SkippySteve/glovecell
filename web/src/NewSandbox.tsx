@@ -78,7 +78,7 @@ export function NewSandbox() {
             </div>
           </section>
           <section className="form-section">
-            <CardHeader title="Outbound access" subtitle="Add HTTPS destinations your tools need. A path of / allows the whole host." />
+            <CardHeader title="Outbound access" subtitle="Add HTTPS destinations your tools need. A path of / or /* allows the whole host; *.example.com matches one label below example.com, and * in a path matches within one segment." />
             <Callout variant="neutral" description="Private networks, localhost and cloud metadata are always blocked. Approved gateways provide scoped access to private services." />
             <RuleList rules={rules} onChange={setRules} empty="No additional destinations. Requests beyond repository and registry access are denied." />
             <div><Button type="button" variant="secondary" size="small" onClick={() => setRules([...rules, newRule()])}>+ Add destination</Button></div>
