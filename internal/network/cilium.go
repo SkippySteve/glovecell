@@ -46,11 +46,20 @@ type Cilium struct {
 	// replies can then be refused by host policies on that node. The relay
 	// itself answers only GET /metrics and GET /healthz.
 	Telemetry *Scraper
+	// History, when set with Telemetry, also opens puller -> proxy pod 9466
+	// (the relay's tool history), L4 only for the same reason as 9464.
+	History *Scraper
 }
 
 func (c Cilium) Validate() error {
 	if err := c.Telemetry.Validate(); err != nil {
 		return err
+	}
+	if err := c.History.Validate(); err != nil {
+		return err
+	}
+	if c.History != nil && c.Telemetry == nil {
+		return errors.New("cell tool history requires cell telemetry")
 	}
 	if c.Gateway == nil {
 		return nil
@@ -170,6 +179,14 @@ func (c Cilium) Objects(ns, uid string, hosts []string) []*unstructured.Unstruct
 		pspec["ingress"] = append(pspec["ingress"].([]any),
 			map[string]any{"fromEndpoints": []any{cell("worker")}, "toPorts": []any{map[string]any{"ports": []any{port(TelemetryIntakePort)}}}},
 			map[string]any{"fromEndpoints": []any{map[string]any{"matchLabels": scraper}}, "toPorts": []any{map[string]any{"ports": []any{port(TelemetryMetricsPort)}}}})
+		if c.History != nil {
+			puller := map[string]any{"k8s:io.kubernetes.pod.namespace": c.History.Namespace}
+			for k, v := range c.History.Selector {
+				puller["k8s:"+k] = v
+			}
+			pspec["ingress"] = append(pspec["ingress"].([]any),
+				map[string]any{"fromEndpoints": []any{map[string]any{"matchLabels": puller}}, "toPorts": []any{map[string]any{"ports": []any{port(TelemetryHistoryPort)}}}})
+		}
 	}
 	return []*unstructured.Unstructured{worker, proxy}
 }

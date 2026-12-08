@@ -111,6 +111,32 @@ telemetry:
     # never prompts or IDs) on :9464 for the collector above to scrape.
     # Needs collector.namespace and collector.podLabels and Cilium.
     enabled: false
+    # Tool history (docs/installation.md, "Cell tool history"). Off by
+    # default. On, each cell's relay also keeps the inputs of its agents'
+    # tool calls (the command, its arguments, the file path, success and the
+    # error text; never tool output, prompts or account identifiers) in a
+    # bounded in-memory list. A tool-history-puller pod in this namespace
+    # reads that list on :9466 (only it may), forwards it to endpoint as
+    # OTLP/HTTP log records shaped like the agents' own tool events, and the
+    # relay then drops it. Needs cells.enabled. Commands can contain
+    # secrets an agent typed; send them only to a store you treat that way.
+    toolHistory:
+      enabled: false
+      # OTLP/HTTP base URL (the puller posts to <endpoint>/v1/logs), e.g.
+      # http://otel-collector.monitoring.svc:4318.
+      endpoint: ''
+      # Optional Secret in this namespace with OTEL_EXPORTER_OTLP_HEADERS.
+      headersSecret: ''
+      headersKey: headers
+      # Where endpoint's pods run, for the puller's egress rule.
+      destination:
+        namespace: ''
+        podLabels: {}
+        port: 4318
+      interval: 15s
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 200m, memory: 128Mi}
   prometheus:
     # PodMonitors for the Prometheus Operator: cells (when cells.enabled),
     # voice (when voice.enabled) and the CloudNativePG database.

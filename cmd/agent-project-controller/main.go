@@ -43,6 +43,7 @@ import (
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/store"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/t3"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/telemetry"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/toolhistory"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/web"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -441,6 +442,23 @@ func run(ctx context.Context) error {
 		case "telemetry-relay":
 			// Second container of each cell's proxy pod (decision GT A).
 			return cellrelay.Run(ctx)
+		case "tool-history-puller":
+			// Reads each cell relay's tool history and forwards it
+			// (docs/installation.md, "Cell tool history"). Its service
+			// account may only list EndpointSlices.
+			config, err := ctrl.GetConfig()
+			if err != nil {
+				return errors.New("tool history puller client unavailable")
+			}
+			scheme := runtime.NewScheme()
+			if err := clientgoscheme.AddToScheme(scheme); err != nil {
+				return err
+			}
+			c, err := client.New(config, client.Options{Scheme: scheme})
+			if err != nil {
+				return errors.New("tool history puller client unavailable")
+			}
+			return toolhistory.Run(ctx, c)
 		case "session-hub-launcher":
 			// Launcher container of a session-hub cell (docs/session-hub.md).
 			l := &sessionhub.Launcher{Socket: env("SESSION_HUB_SOCKET", sessionhub.SocketPath), AgentsFile: env("SESSION_HUB_AGENTS_FILE", "/run/session-hub-agents/agents.json"), Dir: os.Getenv("SESSION_HUB_DIR")}
