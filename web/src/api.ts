@@ -1,6 +1,6 @@
 // Typed clients for the console API (/api/v1) and the mounted sandbox-control service (/sandboxes).
 
-export type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+export type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS' | 'WEBSOCKET';
 // source is set only on the deployment's reference rules (reference.ts).
 export interface HTTPSRule { host: string; methods: Method[]; paths: string[]; source?: string }
 export interface ProjectRepository { name: string; host: string; repository: string; public?: boolean }

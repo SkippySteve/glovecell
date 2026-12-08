@@ -197,7 +197,7 @@ label `projects.agentwork.dev/download` if you turn it off.
 
 ## Client limit
 
-Inspection is an HTTP CONNECT to port 443. The proxy then inspects the negotiated HTTP/2 or HTTP/1.1 request with the same host, method and path rules. WebSocket upgrades and certificate-pinned clients stay blocked. There is no opaque tunnel. Allowing a registry host does not change that limit.
+Inspection is an HTTP CONNECT to port 443. The proxy then inspects the negotiated HTTP/2 or HTTP/1.1 request with the same host, method and path rules. Certificate-pinned clients stay blocked. WebSocket upgrades are refused unless a project rule lists the `WEBSOCKET` method for that host and path (docs/security.md). There is no opaque tunnel. Allowing a registry host does not change that limit.
 
 ## Using a project
 

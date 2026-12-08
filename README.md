@@ -51,7 +51,9 @@ Operator (OIDC) ──► Controller + console ──► Git host admin API
   controller namespace. Cells have **no ServiceAccount token** for the API.
 - **Egress:** default deny from the worker except to its proxy. Policy that
   cannot be enforced is **rejected**, not silently widened. Certificate-pinned
-  and WebSocket clients stay blocked under inspection-required policy.
+  clients stay blocked under inspection-required policy. WebSockets are
+  blocked unless a rule opts in with the `WEBSOCKET` method; the handshake is
+  checked, the messages after it are not.
 - **Bodies:** allowed HTTPS requests can still carry source or secrets in the
   body — path filters are not a confidentiality product. Treat telemetry and
   model APIs as outbound channels you explicitly allow.

@@ -82,7 +82,13 @@ Cilium restricts workers to their proxy and necessary DNS resolution. The proxy 
 
 Project pods use an explicit CoreDNS service rather than inheriting the node-local resolver. This keeps their resolver selection consistent with endpoint-scoped DNS policy. Node-local interception and service routing still require dataplane qualification. The controller rejects unsupported resolver settings and does not grant unrestricted host DNS access.
 
-The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and HTTP/1.1 are both inspected with the same host, method and path rules. It rejects escaped paths, alternate authorities, protocol upgrades and requests larger than 128 MiB. WebSocket and certificate-pinned clients are not supported. There is no opaque tunnel fallback.
+The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and HTTP/1.1 are both inspected with the same host, method and path rules. It rejects escaped paths, alternate authorities, protocol upgrades and requests larger than 128 MiB. Certificate-pinned clients are not supported. There is no opaque tunnel fallback.
+
+WebSockets are the one exception to per-request inspection, and only where a project rule opts in with the `WEBSOCKET` method; `GET` never implies it. The proxy checks the HTTP/1.1 handshake like any request (host, path, authority, no escapes or dot segments, a well-formed RFC 6455 key, no body) and then relays the upgraded stream both ways without reading it. That stream is a long-lived two-way channel to an allowed host: anything the agent could send in a request body it can send there, and the proxy records only the handshake. To bound it, the proxy:
+
+- never adds a credential to a WebSocket: GitHub, brokered and API-key provider hosts, Muse and the reader refuse upgrades even with a rule;
+- allows at most 8 open WebSockets per sandbox and closes each after one hour (clients reconnect), or at once when the proxy enters recovery or restarts for a policy change;
+- does not advertise HTTP/2 WebSockets (RFC 8441), so clients use HTTP/1.1, the only path with this gate.
 
 Request bodies are forwarded, not classified or filtered. Allowed API requests, Git pushes and other permitted writes can carry source code or secrets. HTTPS filtering does not provide a source-code confidentiality guarantee. Telemetry endpoints are also possible outbound data channels.
 

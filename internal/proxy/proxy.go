@@ -96,7 +96,7 @@ func Validate(c Config) error {
 		}
 		for _, m := range r.Methods {
 			switch m {
-			case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+			case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", WebSocketMethod:
 			default:
 				return errors.New("unsupported HTTPS method")
 			}
@@ -109,7 +109,9 @@ func Validate(c Config) error {
 	}
 	return nil
 }
-func Allowed(c Config, host, method, path string) bool {
+
+// pathSafe refuses paths an upstream might read as another path.
+func pathSafe(path string) bool {
 	if strings.ContainsAny(path, "\\\x00") || strings.Contains(path, "//") {
 		return false
 	}
@@ -120,6 +122,13 @@ func Allowed(c Config, host, method, path string) bool {
 		if seg == ".." || seg == "." {
 			return false
 		}
+	}
+	return true
+}
+
+func Allowed(c Config, host, method, path string) bool {
+	if !pathSafe(path) {
+		return false
 	}
 	// Platform deny, then platform allow, then project rules (APC #106).
 	if PlatformDenied(c.Platform, host) {
@@ -200,8 +209,11 @@ type Server struct {
 	grants         *grantBook
 	github         *githubBook
 	slots          chan struct{}
-	mu             sync.Mutex
-	certs          map[string]tls.Certificate
+	webSockets     chan struct{}
+	// webSocketLifetime caps each WebSocket (websocket.go).
+	webSocketLifetime time.Duration
+	mu                sync.Mutex
+	certs             map[string]tls.Certificate
 }
 
 func New(c Config, cert, key []byte) (*Server, error) {
@@ -219,7 +231,7 @@ func New(c Config, cert, key []byte) (*Server, error) {
 	if !ca.IsCA || time.Now().After(ca.NotAfter) {
 		return nil, errors.New("valid inspection CA required")
 	}
-	s := &Server{Config: c, CA: ca, Key: pair.PrivateKey, slots: make(chan struct{}, 32), certs: map[string]tls.Certificate{}, ReaderTransport: readerTransport()}
+	s := &Server{Config: c, CA: ca, Key: pair.PrivateKey, slots: make(chan struct{}, 32), webSockets: make(chan struct{}, maxWebSockets), webSocketLifetime: webSocketLifetime, certs: map[string]tls.Certificate{}, ReaderTransport: readerTransport()}
 	s.grants = newGrantBook()
 	s.github = newGitHubBook()
 	s.GrantTransport = newGrantTransport(s.dialPublic)
@@ -488,8 +500,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.serveGrant(r.Context(), conn, raw, host, grant)
 			return
 		}
-		// Reject alternate authorities, escaped paths and protocol upgrades. HTTP/2 is inspected on its own path.
+		// A WebSocket handshake has its own gate (websocket.go): an explicit
+		// WEBSOCKET rule, no credentials, a lifetime cap.
 		traceRequestRoute(host, req)
+		if req.Header.Get("Upgrade") != "" {
+			s.serveWebSocket(tunnelCtx, conn, raw, reader, host, req)
+			return
+		}
+		// Reject alternate authorities and escaped paths. HTTP/2 is inspected on its own path.
 		if s.requestMalformed(host, req) {
 			traceRequestStatus(host, req, 403)
 			req.Body.Close()
@@ -609,8 +627,14 @@ func (s *Server) requestDenied(host string, req *http.Request) bool {
 // requestMalformed rejects alternate authorities, absolute targets, escaped
 // paths and protocol upgrades before any policy looks at the request.
 func (s *Server) requestMalformed(host string, req *http.Request) bool {
+	return targetMalformed(host, req) || req.Header.Get("Upgrade") != ""
+}
+
+// targetMalformed rejects alternate authorities, absolute targets, CONNECT
+// and escaped paths; WebSocket handshakes get the same check.
+func targetMalformed(host string, req *http.Request) bool {
 	reqHost := strings.TrimSuffix(req.Host, ":443")
-	return reqHost != host || req.URL.IsAbs() || req.Method == "CONNECT" || req.Header.Get("Upgrade") != "" || strings.Contains(req.URL.EscapedPath(), "%")
+	return reqHost != host || req.URL.IsAbs() || req.Method == "CONNECT" || strings.Contains(req.URL.EscapedPath(), "%")
 }
 
 // serveHTTP2 inspects each HTTP/2 stream. It is not an opaque tunnel.
