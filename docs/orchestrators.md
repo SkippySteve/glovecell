@@ -65,10 +65,13 @@ spec:
   orchestratorClassName: orca
 ```
 
-- `spec.orchestratorClassName` is **immutable once set**. The API server
-  refuses changing or clearing it (a CEL rule on the field and one on the
-  spec). It may be set later on a workspace that had none; set it at creation
-  or while the workspace is paused, because the worker's pod template changes.
+- `spec.orchestratorClassName` is **fixed at creation**. The API server
+  refuses changing, clearing or adding it later (a CEL rule on the field and
+  one on the spec). Adding a class later used to be allowed, but the
+  controller only replaces image fields on an existing worker, so the cell
+  stopped and stayed `Preparing` with "Sandbox configuration drift detected".
+  It would also have attached a network-reachable client to an existing
+  cell's files and credentials. Create a new workspace for another client.
 - **Empty means the deployment default.** With T3 Connect enabled that is T3,
   exactly as before classes existed: existing workspaces keep working, with
   the same Ready reasons and messages. With T3 Connect disabled it is none.

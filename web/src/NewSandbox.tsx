@@ -1,7 +1,8 @@
 import {useEffect, useState, type FormEvent} from 'react';
-import {api} from './api';
+import {api, orchestratorClasses, type OrchestratorClasses} from './api';
 import {useProfiles} from './access/AccessLevels';
 import {LEVEL_NAMES, levelText} from './access/levels';
+import {clientOptions, initialClient} from './clients';
 import {useData} from './data';
 import {navigate, projectHref} from './router';
 import {newRule, RuleList, rulesError, toRule, type RuleDraft} from './Rules';
@@ -19,6 +20,14 @@ export function NewSandbox() {
   const [registries, setRegistries] = useState<string[]>([]);
   const [rules, setRules] = useState<RuleDraft[]>([]);
   const [saving, setSaving] = useState(false);
+  // undefined while loading; null when this controller predates the choice.
+  const [clients, setClients] = useState<OrchestratorClasses | null | undefined>(undefined);
+  const [client, setClient] = useState('');
+  useEffect(() => {
+    let live = true;
+    orchestratorClasses().then(list => { if (!live) return; setClients(list); if (list) setClient(initialClient(list)); }, () => { if (live) setClients(null); });
+    return () => { live = false; };
+  }, []);
   const profiles = useProfiles();
   const choices = (profiles || []).filter(x => x.projectSupported);
   const [profile, setProfile] = useState('');
@@ -34,7 +43,7 @@ export function NewSandbox() {
     if (problem) { toast(problem, true); return; }
     setSaving(true);
     try {
-      await api('workspaces', 'POST', {name, repository, ...(profile ? {accessProfile: profile} : {}), ...(custom ? {registries, https: rules.map(toRule)} : {})});
+      await api('workspaces', 'POST', {name, repository, ...(client ? {orchestratorClassName: client} : {}), ...(profile ? {accessProfile: profile} : {}), ...(custom ? {registries, https: rules.map(toRule)} : {})});
       toast(name + ': sandbox requested. Preparation status appears here.');
       await reload(); navigate(projectHref(name));
     } catch (error) { toast((error as Error).message, true); setSaving(false); }
@@ -57,6 +66,14 @@ export function NewSandbox() {
                 <small id="name-help" className="inline-hint"><span className="subtle">Lowercase letters, numbers and dashes.</span>{automatic ? null : <Button type="button" variant="tertiary" size="extra-small" onClick={() => setAutomatic(true)}>Use repository name</Button>}</small></div>
             </div>
           </section>
+          {clients ? <section className="form-section">
+            <CardHeader title="Agent client" subtitle="The app you use to run agents in this sandbox. It is fixed when the sandbox is created; another client needs a new sandbox." />
+            <div className="stack" role="radiogroup" aria-label="Agent client">
+              {clientOptions(clients).map(o => (
+                <label key={o.value || 'none'} className="check"><input type="radio" name="new-client" value={o.value} checked={client === o.value} onChange={() => setClient(o.value)} /> <strong>{o.label}</strong> <span className="subtle">{o.description}</span></label>
+              ))}
+            </div>
+          </section> : null}
           {choices.length ? <section className="form-section">
             <CardHeader title="Access level" subtitle="What the sandbox can reach on the internet. You can change it later from its Internet page." />
             <div className="level-scale is-compact" role="radiogroup" aria-label="Access level">
@@ -86,7 +103,7 @@ export function NewSandbox() {
           </> : null}
           <div className="card-foot">
             <span className="subtle">Access can be changed later while the sandbox is paused.</span>
-            <div className="actions"><Button type="button" variant="tertiary" onClick={() => navigate('#/')}>Cancel</Button><Button type="submit" variant="primary" disabled={!available || saving}>Create sandbox</Button></div>
+            <div className="actions"><Button type="button" variant="tertiary" onClick={() => navigate('#/')}>Cancel</Button><Button type="submit" variant="primary" disabled={!available || saving || clients === undefined}>Create sandbox</Button></div>
           </div>
         </Card>
       </form>

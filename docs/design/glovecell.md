@@ -178,7 +178,7 @@ spec:
   desiredState: Running            # Running | Suspended | Deleted
   runtime:
     isolation: gvisor              # gvisor | gvisor-kvm | kata-clh | firecracker
-    orchestrator: none             # none | orca   (immutable once set)
+    orchestrator: none             # none | orca   (fixed at creation)
     resources: {cpu: "4", memory: 8Gi}
   repositories: []                 # extra checkouts (as today)
   egress:

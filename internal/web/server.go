@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -160,6 +161,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		}
 		writeJSON(w, repos)
 	})
+	mux.HandleFunc("GET /api/v1/orchestrator-classes", s.listOrchestratorClasses)
 	mux.HandleFunc("POST /api/v1/workspaces/{name}/orca-pairing", s.mintOrcaPairing)
 	mux.HandleFunc("POST /api/v1/workspaces/{name}/ao-pairing", s.mintAOPairing)
 	mux.HandleFunc("POST /api/v1/hub/pairing", s.mintHubPairing)
@@ -423,6 +425,9 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		Registries []string        `json:"registries,omitempty"`
 		// AccessProfile names the cell's AccessProfile; empty takes the cluster default.
 		AccessProfile string `json:"accessProfile,omitempty"`
+		// OrchestratorClassName names the agent client (such as orca). It is
+		// fixed at creation; empty means the deployment default.
+		OrchestratorClassName string `json:"orchestratorClassName,omitempty"`
 	}
 	if e := decode(w, r, &request); e != nil || !validName.MatchString(request.Name) || forgejo.ValidateRepository(request.Repository, s.Owner) != nil {
 		http.Error(w, "invalid project name or repository", 400)
@@ -445,6 +450,17 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid HTTPS policy: "+e.Error(), 400)
 		return
 	}
+	if request.OrchestratorClassName != "" {
+		ok, e := s.orchestratorAvailable(r.Context(), request.OrchestratorClassName)
+		if e != nil {
+			http.Error(w, "orchestrator classes unavailable", 503)
+			return
+		}
+		if !ok {
+			http.Error(w, "agent client "+strconv.Quote(request.OrchestratorClassName)+" is not available on this installation", 400)
+			return
+		}
+	}
 	actor, _ := r.Context().Value(actorKey{}).(string)
 	if e := s.releaseRemovedName(r.Context(), request.Name); e != nil {
 		if errors.Is(e, errNameInUse) {
@@ -454,7 +470,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	obj := &api.ProjectWorkspace{TypeMeta: metav1.TypeMeta{APIVersion: api.GroupVersion.String(), Kind: "ProjectWorkspace"}, ObjectMeta: metav1.ObjectMeta{Name: request.Name, Namespace: s.Namespace, Annotations: map[string]string{"projects.agentwork.dev/requested-by": actor}}, Spec: api.WorkspaceSpec{Repository: request.Repository, DesiredState: api.DesiredRunning, HTTPS: rules, AccessProfileName: profile}}
+	obj := &api.ProjectWorkspace{TypeMeta: metav1.TypeMeta{APIVersion: api.GroupVersion.String(), Kind: "ProjectWorkspace"}, ObjectMeta: metav1.ObjectMeta{Name: request.Name, Namespace: s.Namespace, Annotations: map[string]string{"projects.agentwork.dev/requested-by": actor}}, Spec: api.WorkspaceSpec{Repository: request.Repository, DesiredState: api.DesiredRunning, HTTPS: rules, AccessProfileName: profile, OrchestratorClassName: request.OrchestratorClassName}}
 	if e := s.Client.Create(r.Context(), obj); e != nil {
 		if apierrors.IsAlreadyExists(e) {
 			http.Error(w, "project name already exists", 409)
