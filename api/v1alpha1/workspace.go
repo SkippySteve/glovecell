@@ -13,9 +13,13 @@ const Finalizer = "projects.agentwork.dev/cleanup"
 const OwnerLabel = "projects.agentwork.dev/workspace-uid"
 
 type HTTPSRule struct {
+	// Host is an exact lowercase DNS name or "*.domain" (one label below
+	// domain, which must sit below a public suffix).
+	// Paths are prefixes, not regular expressions; "*" matches any
+	// characters within one path segment (internal/proxy/wildcards.go).
 	Host    string   `json:"host"`
 	Methods []string `json:"methods"`
-	Paths   []string `json:"paths"` // Literal prefixes, not regular expressions.
+	Paths   []string `json:"paths"`
 	// Source labels a rule from the deployment's reference list (README
 	// "Reference rules"), such as "git:reference-sources.yaml#cilium". Only
 	// the controller sets it: the CRD has no such field, and a project's own

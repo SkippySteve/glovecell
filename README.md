@@ -25,7 +25,7 @@ cells**:
 | --- | --- |
 | **One cell per repository** | Compromise or confusion stays inside that project's boundary. Agents that share a cell share its trust boundary — so we don't share by default. |
 | **Git host is part of the product** | Disposable, non-admin identities and repository-scoped tokens; main is protected (no direct push; reviewed merges). Admin Forgejo/GitHub credentials never enter the cell. |
-| **Fail-closed inspected egress** | Workers talk only to their project proxy (and DNS for that). Cilium blocks bypass. The proxy MITMs HTTPS and allows **exact host + method + path** rules — not “whatever the agent can curl”. |
+| **Fail-closed inspected egress** | Workers talk only to their project proxy (and DNS for that). Cilium blocks bypass. The proxy MITMs HTTPS and allows **host + method + path** rules (exact, or a reviewed `*` wildcard) — not “whatever the agent can curl”. |
 | **Secrets that never sit in the cell** | Some credentials (e.g. private GitHub read, Muse) stay in the control plane; the proxy injects them on the way out when the worker sends a placeholder. |
 | **Operator console for policy** | Locked / Ask / Standard / Open levels, per-project Internet rules, optional LAN grants, Files, history — without giving agents cluster RBAC. |
 | **Pause ≠ revoke ≠ delete** | Pause keeps data; removal revokes grants, stops the cell, and tracks cleanup until it is observed. Access revoked is not assumed equal to data gone. |

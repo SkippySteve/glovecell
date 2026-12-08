@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/githubpolicy"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/proxy"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -64,6 +65,18 @@ func (r *Reconciler) policyConfiguration(ctx context.Context, w *api.ProjectWork
 		}
 	}
 	if err := proxy.ProjectRulesConflictWithDeny(r.Config.PlatformFloors, https); err != nil {
+		return proxy.Config{}, err
+	}
+	// A project wildcard must not cover a host whose requests keep their own
+	// checks: Git hosts, private hosts, provider, GitHub broker and reader hosts.
+	protected := append(append(append([]string{}, private...), proxy.ManagedProviderHosts()...), githubpolicy.Hosts...)
+	for host := range reserved {
+		protected = append(protected, host)
+	}
+	if r.ReaderRoute != nil {
+		protected = append(protected, r.ReaderRoute.Host)
+	}
+	if err := proxy.ProtectedHostConflict(https, protected); err != nil {
 		return proxy.Config{}, err
 	}
 	cfg := proxy.Config{Rules: append(append([]api.HTTPSRule{}, rules...), https...), PrivateHosts: private, PrivateGitHubRepositories: privateGitHub, Platform: r.Config.PlatformFloors}

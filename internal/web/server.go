@@ -442,7 +442,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	}
 	rules, e := s.accessRules(request.Repository, request.Registries, request.HTTPS)
 	if e != nil {
-		http.Error(w, "invalid HTTPS policy", 400)
+		http.Error(w, "invalid HTTPS policy: "+e.Error(), 400)
 		return
 	}
 	actor, _ := r.Context().Value(actorKey{}).(string)

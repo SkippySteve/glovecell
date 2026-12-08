@@ -88,11 +88,11 @@ func Validate(c Config) error {
 		if r.Source != "" {
 			continue // validateReference
 		}
-		if len(r.Host) > 253 || !dnsHost.MatchString(r.Host) || net.ParseIP(r.Host) != nil {
-			return errors.New("HTTPS rules require exact lowercase DNS hosts")
+		if err := validateRuleHost(r.Host); err != nil {
+			return err
 		}
 		if len(r.Methods) == 0 || len(r.Paths) == 0 {
-			return errors.New("HTTPS rule requires methods and literal path prefixes")
+			return errors.New("HTTPS rule requires methods and path prefixes")
 		}
 		for _, m := range r.Methods {
 			switch m {
@@ -102,8 +102,8 @@ func Validate(c Config) error {
 			}
 		}
 		for _, p := range r.Paths {
-			if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "%?*\\#") || strings.Contains(p, "..") || strings.Contains(p, "//") {
-				return errors.New("invalid HTTPS path prefix")
+			if err := validateRulePath(p); err != nil {
+				return err
 			}
 		}
 	}
@@ -114,6 +114,9 @@ func Allowed(c Config, host, method, path string) bool {
 		return false
 	}
 	for _, seg := range strings.Split(path, "/") {
+		// Some upstreams drop ";parameters" before resolving dot segments, so
+		// "..;x" must count as "..".
+		seg, _, _ = strings.Cut(seg, ";")
 		if seg == ".." || seg == "." {
 			return false
 		}
@@ -142,7 +145,7 @@ func Allowed(c Config, host, method, path string) bool {
 			continue
 		}
 		for _, p := range r.Paths {
-			if path == p || p == "/" || strings.HasPrefix(path, strings.TrimSuffix(p, "/")+"/") {
+			if pathMatches(p, path) {
 				return true
 			}
 		}
@@ -303,9 +306,25 @@ func (s *Server) certificate(host string) (tls.Certificate, error) {
 		return tls.Certificate{}, e
 	}
 	c := tls.Certificate{Certificate: [][]byte{der, s.CA.Raw}, PrivateKey: key, Leaf: leaf}
+	// A wildcard rule admits any number of names, so the cache is bounded:
+	// when full, expired entries go first, then the whole cache (a miss only
+	// costs a new leaf).
+	if len(s.certs) >= maxCachedCerts {
+		for name, cached := range s.certs {
+			if cached.Leaf == nil || !time.Now().Add(time.Minute).Before(cached.Leaf.NotAfter) {
+				delete(s.certs, name)
+			}
+		}
+		if len(s.certs) >= maxCachedCerts {
+			clear(s.certs)
+		}
+	}
 	s.certs[host] = c
 	return c, nil
 }
+
+// maxCachedCerts bounds the per-proxy leaf certificate cache.
+const maxCachedCerts = 256
 
 type bufferedConn struct {
 	net.Conn

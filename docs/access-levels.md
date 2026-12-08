@@ -22,7 +22,7 @@ Two backends serve sandboxes. A level is never stored on its own: it is read fro
 |---|---|---|
 | Internet window | Locked, Learning or Open for 15 min, 1 h, 4 h or 24 h; applies on the next request | Not available (the project proxy has exact hosts only) |
 | Exact approvals | Approve or revoke one method and URL; grouped by endpoint | Not available (no request log) |
-| Rules | Web rules: path pattern, whole domain, `*.domain`, GitHub repo or owner, optional pass-through; expiry 1 d, 7 d, 30 d or permanent | Own HTTPS rules: exact host, methods, literal path prefixes; change only while paused. Profile rules (read only) change while running |
+| Rules | Web rules: path pattern, whole domain, `*.domain`, GitHub repo or owner, optional pass-through; expiry 1 d, 7 d, 30 d or permanent | Own HTTPS rules: exact or `*.domain` host, methods, path prefixes (`*` within one segment); change only while paused. Profile rules (read only) change while running |
 | Rules from Git | Reference sources, read only | Reference rules, read only |
 | LAN | Allowlisted hosts (Git), opened for 15 min, 1 h or 4 h; restrict restarts the pod | `spec.lanHosts` (until removed) and LAN AccessGrants (timed); both apply while running |
 | Packages | Registry downloads among the requests; package lists on the classic page | Registries through the Standard level; per-package grants not yet enforced |

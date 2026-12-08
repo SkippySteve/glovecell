@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/proxy"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -164,11 +166,32 @@ func TestInterruptedAccessUpdateRecoversWithoutRecreatingStorage(t *testing.T) {
 
 func TestRepositoryHostsCannotBeOverridden(t *testing.T) {
 	r, w, _ := fixture(t)
-	for _, host := range []string{"git.example.com"} {
+	// A wildcard that covers the Git host, a brokered provider or the GitHub
+	// broker would bypass their own checks, so it is refused like the exact host.
+	for _, host := range []string{"git.example.com", "*.example.com", "*.anthropic.com", "*.github.com", "*.cursor.sh"} {
 		_, err := r.policyConfiguration(context.Background(), w, []api.HTTPSRule{{Host: host, Methods: []string{"POST"}, Paths: []string{"/"}}})
 		if err == nil {
 			t.Fatal("repository permissions expanded", host)
 		}
+	}
+}
+
+func TestProjectWildcardRulesReachProxyAndNetworkPolicy(t *testing.T) {
+	r, w, _ := fixture(t)
+	rules := []api.HTTPSRule{{Host: "*.challenge.example.net", Methods: []string{"GET", "POST"}, Paths: []string{"/*"}}}
+	cfg, err := r.policyConfiguration(context.Background(), w, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proxy.Allowed(cfg, "portal.challenge.example.net", "POST", "/api/x") || proxy.Allowed(cfg, "challenge.example.net", "GET", "/") {
+		t.Fatal("wildcard host matched wrongly")
+	}
+	if !slices.Contains(policyHosts(cfg), "*.challenge.example.net") {
+		t.Fatal("network policy misses the wildcard", policyHosts(cfg))
+	}
+	// A wildcard on a public suffix fails closed.
+	if _, err := r.policyConfiguration(context.Background(), w, []api.HTTPSRule{{Host: "*.net", Methods: []string{"GET"}, Paths: []string{"/"}}}); err == nil {
+		t.Fatal("public suffix wildcard accepted")
 	}
 }
 
