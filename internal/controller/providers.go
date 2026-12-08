@@ -360,6 +360,9 @@ func (r *Reconciler) syncModelAccess(ctx context.Context, w *api.ProjectWorkspac
 		if len(entries) == 0 {
 			return nil, nil
 		}
+		if err = r.legacyGrantRevoked(ctx, w); err != nil {
+			return nil, err
+		}
 		raw, _ := json.Marshal(entries)
 		l := labels(w)
 		l[BrokeredModelAccessLabel] = "brokered"

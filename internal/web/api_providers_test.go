@@ -56,8 +56,22 @@ func TestAPIProvidersManagedByOIDCOperator(t *testing.T) {
 	if code := e.do("DELETE", "/api/v1/api-providers/models", "", bearer).Code; code != http.StatusForbidden {
 		t.Fatal("automation credential deleted an API provider", code)
 	}
-	if code := e.do("DELETE", "/api/v1/api-providers/models", "").Code; code != http.StatusOK {
-		t.Fatal("delete", code)
+	// Deleting the endpoint revokes it from every project, so an endpoint
+	// added again under the same id starts without any projects.
+	if code := e.enable(t, "api-models"); code != 201 {
+		t.Fatal("API provider opt-in", code)
+	}
+	del := e.do("DELETE", "/api/v1/api-providers/models", "")
+	if del.Code != http.StatusOK || !strings.Contains(del.Body.String(), `"revokedFrom":["project"]`) {
+		t.Fatal("delete", del.Code, del.Body.String())
+	}
+	e.refresh(t)
+	if len(e.obj.Spec.Providers) != 0 {
+		t.Fatalf("grant survived the endpoint: %#v", e.obj.Spec.Providers)
+	}
+	// (The fake client keeps the generation, so both revokes share one record name.)
+	if got := e.audits(t, "provider-revoked"); len(got) == 0 || got[len(got)-1]["provider"] != "api-models" {
+		t.Fatalf("audit = %#v", got)
 	}
 	if code := e.do("DELETE", "/api/v1/api-providers/models", "").Code; code != http.StatusNotFound {
 		t.Fatal("second delete", code)

@@ -31,6 +31,39 @@ const (
 // GatewayKeyFile is the proxy-ca key holding endpoint id's real API key.
 func GatewayKeyFile(id string) string { return "api-key-" + id }
 
+// GatewayKey is the content of a GatewayKeyFile: the key together with the
+// route it belongs to. The proxy reads the route document and the key file
+// separately; it injects the key only when both name the same host and path,
+// so a Secret update between the two reads can never pair one host's request
+// with another host's key.
+type GatewayKey struct {
+	Host       string `json:"host"`
+	PathPrefix string `json:"pathPrefix"`
+	Key        string `json:"key"`
+}
+
+// MarshalGatewayKey encodes key bound to route.
+func MarshalGatewayKey(route GatewayEntry, key []byte) []byte {
+	raw, _ := json.Marshal(GatewayKey{Host: route.Host, PathPrefix: route.PathPrefix, Key: string(key)})
+	return raw
+}
+
+// ParseGatewayKey reads a GatewayKeyFile and returns the key only when it is
+// bound to route.
+func ParseGatewayKey(raw []byte, route GatewayEntry) ([]byte, error) {
+	var k GatewayKey
+	if err := strictDecode(raw, &k); err != nil {
+		return nil, errors.New("invalid API provider key file")
+	}
+	if k.Host != route.Host || k.PathPrefix != route.PathPrefix {
+		return nil, errors.New("API provider key belongs to another route")
+	}
+	if ValidKey([]byte(k.Key)) != nil {
+		return nil, errors.New("invalid API provider key")
+	}
+	return []byte(k.Key), nil
+}
+
 // WorkerEntry is one endpoint in the worker's document.
 type WorkerEntry struct {
 	BaseURL     string   `json:"baseURL"`

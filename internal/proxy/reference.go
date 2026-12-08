@@ -156,6 +156,10 @@ func WildcardAllowed(base string) bool {
 // hostMatches compares a request host with an exact or "*.base" rule host.
 // A wildcard matches exactly one label below base, as Cilium's toFQDNs
 // matchPattern "*.base" does at the network layer.
+// RuleHostMatches reports whether a rule's host (exact or "*." wildcard)
+// covers host, as the proxy matches it.
+func RuleHostMatches(rule, host string) bool { return hostMatches(rule, host) }
+
 func hostMatches(rule, host string) bool {
 	base, wildcard := strings.CutPrefix(rule, "*.")
 	if !wildcard {

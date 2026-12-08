@@ -115,6 +115,27 @@ func TestDocuments(t *testing.T) {
 	}
 }
 
+func TestGatewayKeyBinding(t *testing.T) {
+	route := GatewayEntry{Host: "api.example.com", PathPrefix: "/v1/"}
+	raw := MarshalGatewayKey(route, []byte("sk-0123456789"))
+	if key, err := ParseGatewayKey(raw, route); err != nil || string(key) != "sk-0123456789" {
+		t.Fatal(string(key), err)
+	}
+	for name, other := range map[string]GatewayEntry{
+		"host": {Host: "evil.example", PathPrefix: "/v1/"},
+		"path": {Host: "api.example.com", PathPrefix: "/"},
+	} {
+		if _, err := ParseGatewayKey(raw, other); err == nil {
+			t.Errorf("%s: a key bound to another route was accepted", name)
+		}
+	}
+	for _, bad := range []string{"sk-0123456789", "", `{"host":"api.example.com","pathPrefix":"/v1/","key":""}`, string(raw) + "{}"} {
+		if _, err := ParseGatewayKey([]byte(bad), route); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
 func testStore(t *testing.T, objects ...*corev1.Secret) Store {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -163,6 +184,19 @@ func TestStore(t *testing.T) {
 	}
 	if _, key, _ := st.Get(ctx, "new"); string(key) != "sk-rotated-123" {
 		t.Fatal("key not replaced")
+	}
+	// Moving the base URL to another host or path needs the key again, so a
+	// key is never sent somewhere it was not entered for.
+	for _, moved := range []string{"https://evil.example/v1", "https://api.example.com/v2"} {
+		if _, err := st.Put(ctx, "new", Endpoint{BaseURL: moved, Models: []string{"m"}}, nil, "op"); !errors.Is(err, ErrKeyRequired) {
+			t.Fatalf("%s: %v", moved, err)
+		}
+	}
+	if got, _, _ := st.Get(ctx, "new"); got.BaseURL != "https://api.example.com/v1" {
+		t.Fatal("a refused move was saved:", got.BaseURL)
+	}
+	if _, err := st.Put(ctx, "new", Endpoint{BaseURL: "https://api.example.com/v2", Models: []string{"m"}}, []byte("sk-v2-key-123"), "op"); err != nil {
+		t.Fatal("move with a new key:", err)
 	}
 	// A Secret with the endpoint's name that is not an endpoint is never overwritten.
 	if _, err := st.Put(ctx, "forged", ep, []byte("sk-0123456789"), "op"); err == nil {

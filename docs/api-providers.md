@@ -26,13 +26,18 @@ PUT /api/v1/api-providers/abliterated
  "apiKey": "<the key>"}
 ```
 
-- Leave `apiKey` out to change the URL or models and keep the stored key.
-  Send a new `apiKey` to rotate it; running projects pick it up without a
-  restart.
+- Leave `apiKey` out to change the models or display name and keep the
+  stored key. Moving the base URL to another host or path needs the key again
+  (`apiKey`), so a key is never sent to a place it was not entered for.
+- Send a new `apiKey` to rotate it. Running projects pick it up without a
+  restart once the controller has reconciled them and the kubelet has
+  refreshed the proxy's Secret volume, usually within a minute or two.
 - `GET /api/v1/api-providers` lists endpoints with `hasKey`, who changed
   them and when. It never returns a key.
-- `DELETE /api/v1/api-providers/abliterated` removes the endpoint and its key.
-  Projects that use it lose access at their next reconcile.
+- `DELETE /api/v1/api-providers/abliterated` first revokes `api-abliterated`
+  from every project that has it (with the usual audit record), then removes
+  the endpoint and its key. The answer lists the projects in `revokedFrom`. An
+  endpoint added again under the same id starts with no projects.
 
 The base URL must be `https://` on port 443 with a public host name: no IP
 address, no user name, query or fragment, and no cluster or LAN names
@@ -54,12 +59,13 @@ spec:
   - name: api-abliterated
 ```
 
-or `POST /api/v1/workspaces/<name>/providers` with `{"name": "api-abliterated"}`
-from the console, which also works while the project runs. API providers do not
+or `POST /api/v1/workspaces/<name>/providers` with
+`{"name": "api-abliterated", "resourceVersion": "<the project's current
+resourceVersion>"}` from the console, which also works while the project runs. API providers do not
 need the subscription lease broker (`PROVIDER_LEASES_SECRET`), and the chart's
 admission policy accepts them when brokered providers are off. A project may use
-up to 8 API providers next to its brokered ones. Removing the entry revokes
-access.
+up to 8 API providers next to its brokered ones; the CRD refuses a ninth and a
+`providerClassName` on an `api-` entry. Removing the entry revokes access.
 
 ## What runs where
 
@@ -80,13 +86,31 @@ controller ---> per project that lists api-<id>:
   under the base URL's path (no encoded or dot segments, no query string on a
   `POST`). It checks the stand-in in constant time, removes `Cookie`,
   `X-Api-Key` and `Api-Key`, and sends `Authorization: Bearer <real key>`. Any
-  other path, method or token is refused. It rereads the documents on every
-  request, so a revoked or rotated grant applies at once.
+  other path, method or token is refused, and so is a stand-in sent to a host
+  that has no endpoint. It rereads the documents on every request, so a change
+  applies to the next request once the proxy's Secret volume has it.
+- **Key bound to its route.** Each `api-key-<id>` file holds the key together
+  with the host and path it belongs to. The proxy sends the key only when that
+  matches the route it just read, so a Secret update between the two reads
+  cannot pair one host's request with another host's key.
+- **Echoes are scrubbed.** The proxy asks the endpoint for an uncompressed (or
+  transport-gzip) answer and replaces the real key with a marker wherever it
+  appears in response headers, trailers or the body, so an endpoint that
+  echoes request headers cannot hand the key to the cell. A response it cannot
+  read is refused.
 - **Fails closed.** An endpoint that is missing, has no key, uses a host that
   a fixed proxy rule or a brokered provider already owns, or shares its host
   with another endpoint is left out of the project with a warning in the
   controller log. Two endpoints on one host are both left out, because the
   proxy could not tell which key to send.
+
+## Trust boundary
+
+Adding an endpoint trusts its operator with the key and with everything the
+project's agent sends it: prompts, code and tool output. The proxy keeps the key
+out of the cell and limits the cell to that host and path; it does not limit
+what the endpoint does with the requests. Add only endpoints you would hand the
+project's code to.
 
 ## OpenCode in the cell
 

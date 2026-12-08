@@ -279,7 +279,7 @@ func (st Store) Get(ctx context.Context, id string) (Endpoint, []byte, error) {
 		return Endpoint{}, nil, ErrNotFound
 	}
 	if err != nil {
-		return Endpoint{}, nil, errors.New("API provider unavailable")
+		return Endpoint{}, nil, ErrUnavailable
 	}
 	gotID, ep, key, err := decode(&s)
 	if err != nil {
@@ -290,6 +290,12 @@ func (st Store) Get(ctx context.Context, id string) (Endpoint, []byte, error) {
 	}
 	return ep, key, nil
 }
+
+// ErrUnavailable is a failed read, as opposed to a missing endpoint.
+var ErrUnavailable = errors.New("API provider unavailable")
+
+// ErrKeyRequired refuses a base URL change that would reuse the stored key.
+var ErrKeyRequired = errors.New("the base URL moved to another host or path; send the API key again")
 
 // Put creates or updates endpoint id. A nil key keeps the stored key; a new
 // endpoint needs one.
@@ -337,6 +343,15 @@ func (st Store) Put(ctx context.Context, id string, ep Endpoint, key []byte, act
 	}
 	if s.Labels[Label] != id {
 		return Record{}, errors.New("a Secret with this name exists and is not an API provider")
+	}
+	// The stored key belongs to the stored endpoint's origin and path: moving
+	// the endpoint to another host or path needs the key again, so a typo or
+	// a new vendor never receives the old vendor's key.
+	if key == nil {
+		_, old, _, decodeErr := decode(&s)
+		if decodeErr != nil || old.Host() != norm.Host() || old.PathPrefix() != norm.PathPrefix() {
+			return Record{}, ErrKeyRequired
+		}
 	}
 	before := s.DeepCopy()
 	if s.Data == nil {

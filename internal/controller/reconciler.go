@@ -843,6 +843,22 @@ func (r *Reconciler) rotateCA(ctx context.Context, w *api.ProjectWorkspace, s *c
 	}
 	return nil
 }
+
+// legacyGrantRevoked reports a project whose mandatory operator grant is gone:
+// its ledger requires model access and model-access does not exist. The
+// controller must not recreate model-access with only brokered or API
+// provider entries then, or that would mask the revocation.
+func (r *Reconciler) legacyGrantRevoked(ctx context.Context, w *api.ProjectWorkspace) error {
+	ledger, e := r.state(ctx, w)
+	if e != nil {
+		return e
+	}
+	if string(ledger.Data["model-access-required"]) == "true" && string(ledger.Data["independent-model-access"]) != "true" {
+		return errors.New("model access was revoked; a valid operator grant is required")
+	}
+	return nil
+}
+
 func (r *Reconciler) modelAccess(ctx context.Context, w *api.ProjectWorkspace) error {
 	ledger, e := r.state(ctx, w)
 	if e != nil {
@@ -870,6 +886,14 @@ func (r *Reconciler) modelAccess(ctx context.Context, w *api.ProjectWorkspace) e
 	}
 	if brokeredOnly(s.Data) {
 		// Brokered grants never make model access mandatory for the project.
+		// A project that moved off an operator grant (its keys removed, the
+		// Secret kept) no longer requires one; clearing the mark lets the
+		// controller recreate a brokered-only Secret later (legacyGrantRevoked).
+		if string(ledger.Data["model-access-required"]) == "true" && string(ledger.Data["independent-model-access"]) != "true" {
+			before := ledger.DeepCopy()
+			delete(ledger.Data, "model-access-required")
+			return r.Patch(ctx, ledger, client.MergeFrom(before))
+		}
 		return nil
 	}
 	if string(ledger.Data["model-access-required"]) != "true" || independentCodex(s.Data) && string(ledger.Data["independent-model-access"]) != "true" {

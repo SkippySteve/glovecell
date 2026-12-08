@@ -155,9 +155,15 @@ spec:
                   maxItems: 12
                   x-kubernetes-list-type: map
                   x-kubernetes-list-map-keys: [name]
+                  x-kubernetes-validations:
+                    - rule: "self.filter(p, p.name.startsWith('api-')).size() <= 8"
+                      message: A project may use at most 8 API-key providers.
                   items:
                     type: object
                     required: [name]
+                    x-kubernetes-validations:
+                      - rule: "!self.name.startsWith('api-') || !has(self.providerClassName)"
+                        message: API-key providers (api-<id>) take no providerClassName.
                     properties:
                       name:
                         type: string

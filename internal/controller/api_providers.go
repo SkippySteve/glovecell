@@ -14,6 +14,7 @@ import (
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/apiproviders"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/githubpolicy"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/proxy"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -77,23 +78,27 @@ func apiCellToken(key []byte, id string) string {
 	return apiproviders.CellTokenPrefix + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-// reservedHosts are hosts an API provider may not take over: the brokered
-// providers' and the project's fixed HTTPS rules. Requests there must keep
-// their own checks.
-func reservedHosts(w *api.ProjectWorkspace) map[string]bool {
-	out := map[string]bool{}
-	for _, hosts := range proxy.BrokeredProviders {
-		for _, h := range hosts {
-			out[h] = true
+// hostReserved reports a host an API provider may not take over, because
+// requests there must keep their own checks: any rule of the project's
+// effective proxy configuration (generated Git-host rules, the project's
+// HTTPS rules including wildcards, profile and reference rules, the reader
+// route), a host the proxy may dial at a private address, the brokered
+// providers' hosts and GitHub's.
+func hostReserved(cfg proxy.Config, host string) bool {
+	for _, rule := range cfg.Rules {
+		if proxy.RuleHostMatches(strings.ToLower(rule.Host), host) {
+			return true
 		}
 	}
-	for _, h := range []string{"api.meta.ai"} {
-		out[h] = true
+	if slices.Contains(cfg.PrivateHosts, host) || slices.Contains(githubpolicy.Hosts, host) || host == "api.meta.ai" {
+		return true
 	}
-	for _, rule := range w.Spec.HTTPS {
-		out[strings.ToLower(rule.Host)] = true
+	for _, hosts := range proxy.BrokeredProviders {
+		if slices.Contains(hosts, host) {
+			return true
+		}
 	}
-	return out
+	return false
 }
 
 // resolveAPIProviders builds the project's API provider state for ids.
@@ -106,7 +111,10 @@ func (r *Reconciler) resolveAPIProviders(ctx context.Context, w *api.ProjectWork
 	var cellErr error
 	worker := map[string]apiproviders.WorkerEntry{}
 	gateway := map[string]apiproviders.GatewayEntry{}
-	reserved := reservedHosts(w)
+	cfg, err := r.policyConfiguration(ctx, w, w.Spec.HTTPS)
+	if err != nil {
+		return nil, err
+	}
 	store := r.apiProviderStore()
 	type found struct {
 		id  string
@@ -117,6 +125,11 @@ func (r *Reconciler) resolveAPIProviders(ctx context.Context, w *api.ProjectWork
 	perHost := map[string]int{}
 	for _, id := range ids {
 		ep, key, err := store.Get(ctx, id)
+		if errors.Is(err, apiproviders.ErrUnavailable) {
+			// A failed read is not a revocation: keep everything as it is
+			// and retry, instead of withdrawing and restarting the proxy.
+			return nil, err
+		}
 		if err != nil || key == nil {
 			status := "no usable API key"
 			if err != nil {
@@ -134,7 +147,7 @@ func (r *Reconciler) resolveAPIProviders(ctx context.Context, w *api.ProjectWork
 		// Reserved hosts keep their own checks. Two endpoints on one host are
 		// both refused: the proxy could not tell which key to send, and a new
 		// endpoint must never take over another's host.
-		if reserved[host] || perHost[host] > 1 {
+		if hostReserved(cfg, host) || perHost[host] > 1 {
 			slog.WarnContext(ctx, "API provider host is reserved or shared; it stays disabled for this project", "workspace_uid", string(w.UID), "provider", apiproviders.ProviderName(id), "host", host)
 			continue
 		}
@@ -149,7 +162,7 @@ func (r *Reconciler) resolveAPIProviders(ctx context.Context, w *api.ProjectWork
 		worker[id] = apiproviders.WorkerEntry{BaseURL: ep.BaseURL, Models: ep.Models, DisplayName: ep.DisplayName, Token: token}
 		gateway[id] = apiproviders.GatewayEntry{Host: host, PathPrefix: ep.PathPrefix(), CellToken: token}
 		state.ids = append(state.ids, id)
-		state.keys[id] = key
+		state.keys[id] = apiproviders.MarshalGatewayKey(gateway[id], key)
 		state.hosts = append(state.hosts, host)
 		state.routes[id] = host + ep.PathPrefix()
 	}
@@ -194,6 +207,9 @@ func (r *Reconciler) syncAPIModelAccess(ctx context.Context, w *api.ProjectWorks
 	if apierrors.IsNotFound(err) {
 		if len(doc) == 0 {
 			return nil
+		}
+		if err = r.legacyGrantRevoked(ctx, w); err != nil {
+			return err
 		}
 		l := labels(w)
 		l[BrokeredModelAccessLabel] = "brokered"
@@ -255,6 +271,14 @@ func (r *Reconciler) syncAPIProxy(ctx context.Context, w *api.ProjectWorkspace, 
 		}
 	}
 	want := apiProxyData(state)
+	// Once a proxy has read an API provider document, withdrawing the last
+	// endpoint leaves an empty one: the runtime health guard treats a
+	// document that disappears as tampering.
+	if _, had := s.Data[apiproviders.DocumentKey]; had {
+		if _, ok := want[apiproviders.DocumentKey]; !ok {
+			want[apiproviders.DocumentKey] = []byte("{}")
+		}
+	}
 	changed := false
 	for key := range s.Data {
 		if isAPIProxyKey(key) {
