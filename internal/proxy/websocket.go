@@ -27,7 +27,8 @@ import (
 //     brokered route) with WEBSOCKET, by host and path;
 //   - no credential is ever added: hosts where the proxy injects one (GitHub,
 //     brokered and API-key providers, Muse, the reader) refuse upgrades;
-//   - HTTP/1.1 only, one upgrade per tunnel, at most maxWebSockets open at
+//   - HTTP/1.1 only (a client that offers only h2 in ALPN cannot upgrade),
+//     one upgrade per tunnel, at most maxWebSockets open at
 //     once, each closed after webSocketLifetime or when the proxy enters
 //     recovery. Policy changes restart the proxy, which closes them all.
 const WebSocketMethod = "WEBSOCKET"
@@ -142,13 +143,16 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 	traceRequestStatus(host, req, res.StatusCode)
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		// The upstream declined the upgrade. Its answer is a GET response, so
-		// it reaches the worker only where a rule allows GET there.
+		// it reaches the worker only where a rule allows GET there, with the
+		// ordinary two-minute cap rather than the WebSocket lifetime.
 		if !Allowed(s.Config, host, http.MethodGet, req.URL.Path) {
 			countRequest(ctx, "websocket_declined", 502)
 			writeError(conn, 502, "upstream declined the WebSocket upgrade")
 			return
 		}
 		countRequest(ctx, "forwarded", res.StatusCode)
+		capped := time.AfterFunc(2*time.Minute, func() { res.Body.Close(); conn.Close() })
+		defer capped.Stop()
 		dropHopHeaders(res.Header)
 		res.Close = true
 		_ = res.Write(conn)

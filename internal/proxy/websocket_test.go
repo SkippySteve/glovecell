@@ -306,3 +306,25 @@ func TestWebSocketMethodValidation(t *testing.T) {
 }
 
 func mustURL(s string) *url.URL { u, _ := url.Parse(s); return u }
+
+// WEBSOCKET on a managed host is refused when the rule is saved, exact or by
+// wildcard; GET there keeps its old behaviour.
+func TestWebSocketOnProtectedHosts(t *testing.T) {
+	protected := append(ManagedProviderHosts(), "github.com", "git.example.org")
+	for _, rule := range []api.HTTPSRule{
+		{Host: "api.anthropic.com", Methods: []string{"GET", WebSocketMethod}, Paths: []string{"/"}},
+		{Host: "git.example.org", Methods: []string{WebSocketMethod}, Paths: []string{"/"}},
+		{Host: "*.example.org", Methods: []string{WebSocketMethod}, Paths: []string{"/"}},
+	} {
+		err := ProtectedHostConflict([]api.HTTPSRule{rule}, protected)
+		if err == nil || !strings.Contains(err.Error(), "WEBSOCKET is not available") {
+			t.Errorf("%s: %v", rule.Host, err)
+		}
+	}
+	if err := ProtectedHostConflict([]api.HTTPSRule{{Host: "api.anthropic.com", Methods: []string{"GET"}, Paths: []string{"/"}}}, protected); err != nil {
+		t.Error("exact GET rule refused:", err)
+	}
+	if err := ProtectedHostConflict([]api.HTTPSRule{{Host: "a.example.com", Methods: []string{WebSocketMethod}, Paths: []string{"/"}}}, protected); err != nil {
+		t.Error("unmanaged host refused:", err)
+	}
+}

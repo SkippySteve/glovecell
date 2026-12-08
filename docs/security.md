@@ -82,14 +82,16 @@ Cilium restricts workers to their proxy and necessary DNS resolution. The proxy 
 
 Project pods use an explicit CoreDNS service rather than inheriting the node-local resolver. This keeps their resolver selection consistent with endpoint-scoped DNS policy. Node-local interception and service routing still require dataplane qualification. The controller rejects unsupported resolver settings and does not grant unrestricted host DNS access.
 
-The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and HTTP/1.1 are both inspected with the same host, method and path rules. It rejects escaped paths, alternate authorities, protocol upgrades and requests larger than 128 MiB. Certificate-pinned clients are not supported. There is no opaque tunnel fallback.
+The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and HTTP/1.1 are both inspected with the same host, method and path rules. It rejects escaped paths, alternate authorities, protocol upgrades (except opted-in WebSockets, below) and requests larger than 128 MiB. Certificate-pinned clients are not supported. There is no opaque tunnel fallback for anything else.
 
-WebSockets are the one exception to per-request inspection, and only where a project rule opts in with the `WEBSOCKET` method; `GET` never implies it. The proxy checks the HTTP/1.1 handshake like any request (host, path, authority, no escapes or dot segments, a well-formed RFC 6455 key, no body) and then relays the upgraded stream both ways without reading it. That stream is a long-lived two-way channel to an allowed host: anything the agent could send in a request body it can send there, and the proxy records only the handshake. To bound it, the proxy:
+WebSockets are the one exception to per-request inspection, and only where a project rule opts in with the `WEBSOCKET` method; `GET` never implies it. The proxy checks the HTTP/1.1 handshake like any request (host, path, authority, no escapes or dot segments, a well-formed RFC 6455 key, no body) and then relays the upgraded stream both ways without reading it. That stream is a long-lived two-way channel to an allowed host: anything the agent could send in a request body it can send there. The proxy does not log the stream: it counts upgrades in its request metric (no host or path), and the per-request route trace, when an operator turns it on, shows the handshake only. To bound it, the proxy:
 
 - never adds a credential to a WebSocket: GitHub, brokered and API-key provider hosts, Muse and the reader refuse upgrades even with a rule, vendor telemetry endpoints stay POST-only, and a handshake carrying an API-provider stand-in token is refused;
 - verifies the upstream's `Sec-WebSocket-Accept` before relaying anything. The handshake is a GET to the upstream, so it can have the same side effects there as a GET; if the upstream answers it without upgrading, that answer reaches the agent only when a rule also allows `GET` on that path;
 - allows at most 8 open WebSockets per sandbox and closes each after one hour (clients reconnect), or at once when the proxy enters recovery or restarts for a policy change;
-- does not advertise HTTP/2 WebSockets (RFC 8441), so clients use HTTP/1.1, the only path with this gate.
+- does not advertise HTTP/2 WebSockets (RFC 8441), so clients use HTTP/1.1, the only path with this gate. Browsers and the common libraries offer HTTP/1.1 for WebSockets; a client that offers only `h2` cannot upgrade.
+
+The console refuses `WEBSOCKET` on a host the controller manages (Git, GitHub, model providers, the reader) when the rule is saved.
 
 Request bodies are forwarded, not classified or filtered. Allowed API requests, Git pushes and other permitted writes can carry source code or secrets. HTTPS filtering does not provide a source-code confidentiality guarantee. Telemetry endpoints are also possible outbound data channels.
 
