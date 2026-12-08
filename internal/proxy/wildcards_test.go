@@ -1,6 +1,15 @@
 package proxy
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -133,5 +142,112 @@ func TestProjectWildcardRespectsDenyFloor(t *testing.T) {
 	}
 	if ProjectRulesConflictWithDeny(floors, []api.HTTPSRule{{Host: "*.blocked.example.com", Methods: []string{"GET"}, Paths: []string{"/"}}}) == nil {
 		t.Fatal("wildcard equal to a denied wildcard accepted")
+	}
+}
+
+// "..;x" is ".." to upstreams that drop path parameters first.
+func TestDotSegmentsWithParametersRefused(t *testing.T) {
+	c := Config{Rules: []api.HTTPSRule{{Host: "api.example.com", Methods: []string{"GET"}, Paths: []string{"/repos/*/issues", "/docs"}}}}
+	for _, path := range []string{"/repos/a/issues/..;/../admin", "/docs/..;x/admin", "/docs/.;/admin", "/repos/..;/issues"} {
+		if Allowed(c, "api.example.com", "GET", path) {
+			t.Error("allowed", path)
+		}
+	}
+	if !Allowed(c, "api.example.com", "GET", "/docs/a;b") {
+		t.Error("ordinary parameter denied")
+	}
+}
+
+// A wildcard admits unlimited names; the leaf cache stays bounded.
+func TestCertificateCacheBounded(t *testing.T) {
+	cert, key, err := GenerateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Rules: []api.HTTPSRule{{Host: "*.example.com", Methods: []string{"GET"}, Paths: []string{"/"}}}}, cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3*maxCachedCerts; i++ {
+		if _, err := s.certificate(fmt.Sprintf("h%d.example.com", i)); err != nil {
+			t.Fatal(err)
+		}
+		if len(s.certs) > maxCachedCerts {
+			t.Fatal("cache grew to", len(s.certs))
+		}
+	}
+	if _, ok := s.certs[fmt.Sprintf("h%d.example.com", 3*maxCachedCerts-1)]; !ok {
+		t.Fatal("newest certificate not cached")
+	}
+}
+
+// An exact denied host named like the old synthetic probe no longer blocks
+// the whole wildcard; it stays denied on its own.
+func TestDeniedProbeHostInsideWildcard(t *testing.T) {
+	floors := PlatformFloors{DenyAlways: []string{"probe.example.com"}}
+	rules := []api.HTTPSRule{{Host: "*.example.com", Methods: []string{"GET"}, Paths: []string{"/"}}}
+	if err := ProjectRulesConflictWithDeny(floors, rules); err != nil {
+		t.Fatal(err)
+	}
+	c := Config{Rules: rules, Platform: floors}
+	if Allowed(c, "probe.example.com", "GET", "/") || !Allowed(c, "docs.example.com", "GET", "/") {
+		t.Fatal("deny floor inside wildcard wrong")
+	}
+}
+
+// End to end through the proxy: CONNECT and inspected requests apply the
+// wildcard host and path rules, not only Allowed.
+func TestWildcardRulesThroughProxy(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("allowed")) }))
+	defer upstream.Close()
+	cert, key, err := GenerateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(Config{Rules: []api.HTTPSRule{{Host: "*.example.com", Methods: []string{"GET"}, Paths: []string{"/repos/*/issues"}}}}, cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstreamURL, _ := url.Parse(upstream.URL)
+	roots := x509.NewCertPool()
+	roots.AddCert(upstream.Certificate())
+	p.Transport.TLSClientConfig = &tls.Config{RootCAs: roots, ServerName: "example.com"}
+	p.Transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, upstreamURL.Host)
+	}
+	server := httptest.NewServer(p)
+	defer server.Close()
+	serverURL, _ := url.Parse(server.URL)
+	ca := x509.NewCertPool()
+	ca.AppendCertsFromPEM(cert)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(serverURL), TLSClientConfig: &tls.Config{RootCAs: ca}}}
+	for _, tc := range []struct {
+		method, url string
+		status      int
+	}{
+		{"GET", "https://a.example.com/repos/x/issues", 200},
+		{"GET", "https://b.example.com/repos/x/issues/7", 200},
+		{"GET", "https://a.example.com/repos/x/y/issues", 403},
+		{"GET", "https://a.example.com/repos/..;/issues", 403},
+		{"GET", "https://a.example.com/other", 403},
+		{"POST", "https://a.example.com/repos/x/issues", 403},
+	} {
+		req, _ := http.NewRequest(tc.method, tc.url, nil)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.url, err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != tc.status {
+			t.Errorf("%s %s: got %d want %d", tc.method, tc.url, res.StatusCode, tc.status)
+		}
+	}
+	// The base, deeper names and lookalikes never get a tunnel.
+	for _, u := range []string{"https://example.com/repos/x/issues", "https://a.b.example.com/repos/x/issues", "https://a.example.com.evil.test/repos/x/issues"} {
+		if res, err := client.Get(u); err == nil {
+			res.Body.Close()
+			t.Error("tunnel opened", u)
+		}
 	}
 }

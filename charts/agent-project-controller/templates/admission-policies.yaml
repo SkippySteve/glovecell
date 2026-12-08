@@ -155,7 +155,7 @@ spec:
         variables.rules.all(r,
           (r.host.matches('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$') ||
            r.host.matches('^[*]\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$')) &&
-          !isIP(r.host))
+          !isIP(r.host.startsWith('*.') ? r.host.substring(2) : r.host))
       message: HTTPS rules require lowercase DNS hosts or "*.domain" with at least two labels; IP addresses, other wildcards and empty or overlong labels are refused.
       reason: Invalid
     # "*" matches within one segment; "**" is refused.

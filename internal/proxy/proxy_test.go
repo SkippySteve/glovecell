@@ -168,7 +168,7 @@ func TestPathBoundaries(t *testing.T) {
 		t.Error("child path denied")
 	}
 	// A bare wildcard and a wildcard on a public suffix stay refused.
-	for _, host := range []string{"*", "*.com", "*.co.uk", "*.github.io", "a.*.example.com", "**.example.com", "*example.com", "*.*.example.com", "*.10.0.0.1"} {
+	for _, host := range []string{"*", "*.com", "*.co.uk", "*.github.io", "*.nip.io", "*.a.sslip.io", "a.*.example.com", "**.example.com", "*example.com", "*.*.example.com", "*.10.0.0.1"} {
 		c.Rules[0].Host = host
 		if Validate(c) == nil {
 			t.Error("wildcard accepted", host)

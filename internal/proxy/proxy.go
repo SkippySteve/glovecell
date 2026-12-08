@@ -114,6 +114,9 @@ func Allowed(c Config, host, method, path string) bool {
 		return false
 	}
 	for _, seg := range strings.Split(path, "/") {
+		// Some upstreams drop ";parameters" before resolving dot segments, so
+		// "..;x" must count as "..".
+		seg, _, _ = strings.Cut(seg, ";")
 		if seg == ".." || seg == "." {
 			return false
 		}
@@ -303,9 +306,25 @@ func (s *Server) certificate(host string) (tls.Certificate, error) {
 		return tls.Certificate{}, e
 	}
 	c := tls.Certificate{Certificate: [][]byte{der, s.CA.Raw}, PrivateKey: key, Leaf: leaf}
+	// A wildcard rule admits any number of names, so the cache is bounded:
+	// when full, expired entries go first, then the whole cache (a miss only
+	// costs a new leaf).
+	if len(s.certs) >= maxCachedCerts {
+		for name, cached := range s.certs {
+			if cached.Leaf == nil || !time.Now().Add(time.Minute).Before(cached.Leaf.NotAfter) {
+				delete(s.certs, name)
+			}
+		}
+		if len(s.certs) >= maxCachedCerts {
+			clear(s.certs)
+		}
+	}
 	s.certs[host] = c
 	return c, nil
 }
+
+// maxCachedCerts bounds the per-proxy leaf certificate cache.
+const maxCachedCerts = 256
 
 type bufferedConn struct {
 	net.Conn

@@ -186,6 +186,11 @@ whole host. Both may use `*`:
   sit below a public suffix (`*.com` and `*.co.uk` are refused), and a
   wildcard may not cover a host the controller manages: the Git host, the
   brokered provider hosts and GitHub's. Name the other hosts exactly instead.
+  Zones that turn any label into an IP address (`nip.io`, `sslip.io` and
+  similar) are refused too: a wildcard there would reach any public server.
+  A rule that covers an API-key provider's host, exact or by wildcard, turns
+  that provider off for the sandbox (its key is never sent; the host is then
+  an ordinary allowed site), so keep wildcards clear of provider hosts.
 - In a path, `*` matches any characters within one segment, never `/`, and
   the path is still a prefix: `/repos/*/issues` allows `/repos/a/issues/7` but
   not `/repos/a/b/issues`. `**` is refused.

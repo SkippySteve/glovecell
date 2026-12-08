@@ -209,6 +209,7 @@ func TestAdmissionPoliciesOnAPIServer(t *testing.T) {
 		{"wildcard path", https("api.example.com", "/v1/*", "/repos/*/issues"), ""},
 		{"wildcard on a single label", https("*.com", "/"), "lowercase DNS hosts"},
 		{"bare wildcard", https("*", "/"), "spec.https[0].host"},
+		{"wildcard over an IP", https("*.10.0.0.1", "/"), "lowercase DNS hosts"},
 		{"inner wildcard", https("a.*.example.com", "/"), "spec.https[0].host"},
 		{"double wildcard", https("*.*.example.com", "/"), "spec.https[0].host"},
 		{"double star path", https("api.example.com", "/v1/**"), "prefixes"},

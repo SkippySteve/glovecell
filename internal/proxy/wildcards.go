@@ -28,7 +28,24 @@ func validateRuleHost(host string) error {
 	if wildcard && !WildcardAllowed(base) {
 		return fmt.Errorf("HTTPS rule host %q: a wildcard needs a domain below a public suffix", host)
 	}
+	if wildcard && addressInNameZone(base) {
+		return fmt.Errorf("HTTPS rule host %q: names under %s encode an IP address, so the wildcard would reach any public server; name the hosts exactly", host, base)
+	}
 	return nil
+}
+
+// addressInNameZones answer any label with the IP address it spells
+// ("1-2-3-4.nip.io"), so a wildcard below them is an address range, not a
+// set of names. The Public Suffix List does not list them.
+var addressInNameZones = []string{"nip.io", "sslip.io", "xip.io", "traefik.me", "localtest.me", "lvh.me", "nip.direct"}
+
+func addressInNameZone(base string) bool {
+	for _, zone := range addressInNameZones {
+		if base == zone || strings.HasSuffix(base, "."+zone) {
+			return true
+		}
+	}
+	return false
 }
 
 func validateRulePath(p string) error {
