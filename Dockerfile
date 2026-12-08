@@ -3,6 +3,11 @@ ARG WORKSPACE_IMAGE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f5
 ARG GO_IMAGE=golang:1.27.4-alpine3.23@sha256:146e3b9c7c1e2ec3d3f5348c8a686151a75e1976e50efac9fc022ebe446a9a82
 ARG RUNTIME_IMAGE=alpine:3.23@sha256:ff7f0c727dd796aa36787bfcd9a64bf35a6ce72a73451b3359fde849b6703d63
 ARG NODE_IMAGE=node:24.22.2-alpine3.23@sha256:9b69af715c7f9d038150b54ccccbaeffa9064bbc93e2904c29591ca097316af1
+# Alpine packages every shipped Alpine stage must carry at least these versions
+# of, until the pinned base images include them: busybox/ssl_client
+# CVE-2026-140044, openssl CVE-2026-107494 and CVE-2026-124709 (HIGH). A
+# minimum rather than `apk upgrade`, so a stale mirror fails the build.
+ARG ALPINE_MINIMUMS="busybox>=1.37.0-r31 ssl_client>=1.37.0-r31 libcrypto3>=3.5.10-r0 libssl3>=3.5.10-r0"
 
 # Console UI. Rebuilt from the lockfile so the image never trusts the committed bundle,
 # then tested against that build. Some tests read files outside web/: the Go server's
@@ -34,9 +39,10 @@ COPY --from=console /src/internal/web/dist/ internal/web/dist/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${SOURCE_REVISION}" -o /agent-project-controller ./cmd/agent-project-controller
 
 FROM ${RUNTIME_IMAGE} AS runtime
+ARG ALPINE_MINIMUMS
 # git >= 2.52.1-r0: CVE-2026-105437, CVE-2026-111760, CVE-2026-114466 (HIGH). The
 # minimum also keeps a cached layer or a stale mirror from shipping an older git.
-RUN apk add --no-cache ca-certificates 'git>=2.52.1-r0' openssh-client \
+RUN apk add --no-cache ca-certificates 'git>=2.52.1-r0' openssh-client ${ALPINE_MINIMUMS} \
     && apk upgrade --no-cache openssh-client openssh-client-common openssh-keygen \
     && addgroup -g 1000 agent && adduser -D -u 1000 -G agent agent
 COPY --from=build /agent-project-controller /usr/local/bin/agent-project-controller
@@ -61,7 +67,8 @@ COPY internal/ internal/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -tags goolm -trimpath -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${SOURCE_REVISION}" -o /glovecell-voice ./cmd/glovecell-voice
 
 FROM ${RUNTIME_IMAGE} AS voice
-RUN apk add --no-cache ca-certificates && addgroup -g 1000 agent && adduser -D -u 1000 -G agent agent
+ARG ALPINE_MINIMUMS
+RUN apk add --no-cache ca-certificates ${ALPINE_MINIMUMS} && addgroup -g 1000 agent && adduser -D -u 1000 -G agent agent
 COPY --from=voice-build /glovecell-voice /usr/local/bin/glovecell-voice
 COPY third_party/licenses/ /usr/share/agent-project-controller/licenses/
 USER 1000:1000
@@ -82,7 +89,8 @@ RUN apk add --no-cache curl \
 # every login runs herdr-core connect, the hub's herdr-core, and this binary
 # for herdr-via and the enroller. /etc/passwd comes from the chart.
 FROM ${RUNTIME_IMAGE} AS glove-hub
-RUN apk add --no-cache ca-certificates openssh-server openssh-keygen \
+ARG ALPINE_MINIMUMS
+RUN apk add --no-cache ca-certificates openssh-server openssh-keygen ${ALPINE_MINIMUMS} \
     && apk upgrade --no-cache openssh-server openssh-keygen
 COPY --from=herdr-core /opt/herdr-core /opt/herdr-core
 RUN ln -s /opt/herdr-core/herdr-core /usr/local/bin/herdr-core \
@@ -108,13 +116,21 @@ RUN git init -q . \
     && git checkout -q FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${AHP_ACP_GATEWAY_COMMIT}"
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --ignore-scripts
+# ws 8.23.0 (CVE-2026-140009, HIGH): upstream's lockfile has 8.22.0. Pinned by
+# its registry integrity; drop this once AHP_ACP_GATEWAY_COMMIT carries it.
+ARG WS_VERSION=8.23.0
+ARG WS_INTEGRITY=sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==
+RUN --mount=type=cache,target=/root/.npm npm install --no-audit --no-fund --ignore-scripts --save-exact "ws@${WS_VERSION}" \
+    && node -e 'const p=require("./package-lock.json").packages["node_modules/ws"]; if (p.version!==process.argv[1]||p.integrity!==process.argv[2]) { console.error("ws", p.version, p.integrity); process.exit(1) }' "${WS_VERSION}" "${WS_INTEGRITY}"
 RUN npm run build && npm test && npm prune --omit=dev --ignore-scripts
 
 # No npm, npx or corepack in the runtime image: the hub must never fetch an
 # agent at run time. Every built-in agent is off in config/session-hub; in a
 # cell the controller supplies the config (token and allowlisted agents).
 FROM ${NODE_IMAGE} AS session-hub
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+ARG ALPINE_MINIMUMS
+RUN apk add --no-cache ${ALPINE_MINIMUMS} \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
     && addgroup -g 1001 hub && adduser -D -u 1001 -G hub hub \
     && mkdir -p /var/lib/session-hub && chown 1001:1001 /var/lib/session-hub
@@ -264,7 +280,7 @@ COPY --from=cloudflared-build /cloudflared /cloudflared
 # Trusted T3 Connect registrar. Project T3 servers and agent CLIs stay in workers.
 FROM ${WORKSPACE_IMAGE} AS t3-controller
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
-    && apt-get install -y --only-upgrade zlib1g \
+    && apt-get install -y --only-upgrade zlib1g libzstd1 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 agent
 COPY --from=build /agent-project-controller /usr/local/bin/agent-project-controller
@@ -306,7 +322,7 @@ RUN before="$(find node_modules/@agentclientprotocol -type f -exec sha256sum {} 
     && npm install --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund \
     && after="$(find node_modules/@agentclientprotocol -type f -exec sha256sum {} + | sort | sha256sum)" \
     && test "$before" = "$after" \
-    && npm ls --omit=dev @modelcontextprotocol/sdk body-parser fast-uri proxy-addr qs \
+    && npm ls --omit=dev @modelcontextprotocol/sdk body-parser cross-spawn fast-uri proxy-addr qs \
     && rm -rf /tmp/acp-fix /root/.npm
 
 # A Glovecell worker for OrchestratorClass ao: the workspace image plus AO.
