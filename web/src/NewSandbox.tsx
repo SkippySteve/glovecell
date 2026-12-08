@@ -21,13 +21,19 @@ export function NewSandbox() {
   const [rules, setRules] = useState<RuleDraft[]>([]);
   const [saving, setSaving] = useState(false);
   // undefined while loading; null when this controller predates the choice.
+  // A failed lookup blocks creation: the client is fixed at creation, so
+  // silently sending none could strand the sandbox without one.
   const [clients, setClients] = useState<OrchestratorClasses | null | undefined>(undefined);
-  const [client, setClient] = useState('');
+  const [client, setClient] = useState<string | null>(null);
+  const [clientsError, setClientsError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    orchestratorClasses().then(list => { if (!live) return; setClients(list); if (list) setClient(initialClient(list)); }, () => { if (live) setClients(null); });
+    setClientsError('');
+    orchestratorClasses().then(list => { if (!live) return; setClients(list); if (list) setClient(initialClient(list)); },
+      error => { if (live) { setClients(undefined); setClientsError((error as Error).message || 'agent clients unavailable'); } });
     return () => { live = false; };
-  }, []);
+  }, [attempt]);
   const profiles = useProfiles();
   const choices = (profiles || []).filter(x => x.projectSupported);
   const [profile, setProfile] = useState('');
@@ -66,6 +72,10 @@ export function NewSandbox() {
                 <small id="name-help" className="inline-hint"><span className="subtle">Lowercase letters, numbers and dashes.</span>{automatic ? null : <Button type="button" variant="tertiary" size="extra-small" onClick={() => setAutomatic(true)}>Use repository name</Button>}</small></div>
             </div>
           </section>
+          {clientsError ? <section className="form-section">
+            <Callout variant="warning" description={'The agent clients could not be loaded (' + clientsError + '). A sandbox cannot get a client later, so creating is held until they load.'} />
+            <div><Button type="button" variant="secondary" size="small" onClick={() => setAttempt(attempt + 1)}>Try again</Button></div>
+          </section> : null}
           {clients ? <section className="form-section">
             <CardHeader title="Agent client" subtitle="The app you use to run agents in this sandbox. It is fixed when the sandbox is created; another client needs a new sandbox." />
             <div className="stack" role="radiogroup" aria-label="Agent client">
@@ -103,7 +113,7 @@ export function NewSandbox() {
           </> : null}
           <div className="card-foot">
             <span className="subtle">Access can be changed later while the sandbox is paused.</span>
-            <div className="actions"><Button type="button" variant="tertiary" onClick={() => navigate('#/')}>Cancel</Button><Button type="submit" variant="primary" disabled={!available || saving || clients === undefined}>Create sandbox</Button></div>
+            <div className="actions"><Button type="button" variant="tertiary" onClick={() => navigate('#/')}>Cancel</Button><Button type="submit" variant="primary" disabled={!available || saving || clients === undefined || (clients !== null && client === null)}>Create sandbox</Button></div>
           </div>
         </Card>
       </form>

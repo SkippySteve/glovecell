@@ -10,8 +10,12 @@ import (
 )
 
 // defaultOrchestrator is the client a new sandbox gets unless the operator picks
-// another one, when this installation offers it.
-const defaultOrchestrator = "orca"
+// another one, when this installation offers it under Glovecell's own Orca
+// controller (a class merely named "orca" is not preselected).
+const (
+	defaultOrchestrator           = "orca"
+	defaultOrchestratorController = "projects.agentwork.dev/orca"
+)
 
 // orchestratorChoice is one OrchestratorClass a new sandbox may name.
 type orchestratorChoice struct {
@@ -67,7 +71,7 @@ func (s *Server) listOrchestratorClasses(w http.ResponseWriter, r *http.Request)
 	}
 	def := ""
 	for _, c := range choices {
-		if c.Name == defaultOrchestrator {
+		if c.Name == defaultOrchestrator && c.ControllerName == defaultOrchestratorController {
 			def = defaultOrchestrator
 		}
 	}

@@ -76,6 +76,14 @@ func TestOrchestratorClassesOffered(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 
+	other := orchestratorClass("orca", "True", 2)
+	other.Spec.ControllerName = "example.com/other"
+	s, h = orchestratorServer(t, false, other)
+	rec = call(h, s.Password, http.MethodGet, "/api/v1/orchestrator-classes", "")
+	if e := json.Unmarshal(rec.Body.Bytes(), &got); e != nil || len(got.Classes) != 1 || got.Default != "" {
+		t.Fatalf("class named orca under another controller preselected: %+v %v", got, e)
+	}
+
 	s, h = orchestratorServer(t, true, orchestratorClass("orca", "False", 2))
 	rec = call(h, s.Password, http.MethodGet, "/api/v1/orchestrator-classes", "")
 	if e := json.Unmarshal(rec.Body.Bytes(), &got); e != nil || rec.Code != 200 {
