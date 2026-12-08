@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
@@ -111,11 +112,19 @@ func segmentMatches(pattern, s string) bool {
 // rule for such a host is refused by the callers' existing checks.
 func ProtectedHostConflict(rules []api.HTTPSRule, protected []string) error {
 	for _, rule := range rules {
-		if rule.Source != "" || !strings.HasPrefix(rule.Host, "*.") {
+		if rule.Source != "" {
 			continue
 		}
+		websocket := slices.Contains(rule.Methods, WebSocketMethod)
 		for _, host := range protected {
-			if hostMatches(rule.Host, strings.ToLower(host)) {
+			if !hostMatches(rule.Host, strings.ToLower(host)) {
+				continue
+			}
+			// The proxy refuses WebSockets there at runtime; say so at save time.
+			if websocket {
+				return fmt.Errorf("HTTPS rule host %q: WEBSOCKET is not available on %s, which the controller manages", rule.Host, host)
+			}
+			if strings.HasPrefix(rule.Host, "*.") {
 				return fmt.Errorf("HTTPS rule host %q covers %s, which the controller manages; name the other hosts exactly", rule.Host, host)
 			}
 		}

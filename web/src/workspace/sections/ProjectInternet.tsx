@@ -52,7 +52,7 @@ function OwnRules({p, now}: {p: Project; now: number}) {
       </>}
       toolbar={canEdit ? <Button size="small" variant="secondary" onClick={add}>Add destination</Button> : null}
       search={{placeholder: 'api.example.com', label: 'Search rules', text: r => r.host + ' ' + r.paths}}
-      filters={[{key: 'writes', label: 'Sends data', test: r => r.methods.some(m => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(m))}]}
+      filters={[{key: 'writes', label: 'Sends data', test: r => r.methods.some(m => ['POST', 'PUT', 'PATCH', 'DELETE', 'WEBSOCKET'].includes(m))}]}
       bulk={canEdit ? [{key: 'remove', label: 'Remove selected', danger: true, run: rows => change(state.rules.filter(r => !rows.includes(r)))}] : undefined}
       columns={[
         {key: 'host', label: 'Host', cell: r => <code>{r.host || 'new destination'}</code>},

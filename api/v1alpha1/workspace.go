@@ -17,6 +17,8 @@ type HTTPSRule struct {
 	// domain, which must sit below a public suffix).
 	// Paths are prefixes, not regular expressions; "*" matches any
 	// characters within one path segment (internal/proxy/wildcards.go).
+	// Methods may include "WEBSOCKET" to allow WebSocket upgrades to these
+	// hosts and paths; GET alone never does (internal/proxy/websocket.go).
 	Host    string   `json:"host"`
 	Methods []string `json:"methods"`
 	Paths   []string `json:"paths"`
