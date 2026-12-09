@@ -279,8 +279,11 @@ COPY --from=cloudflared-build /cloudflared /cloudflared
 
 # Trusted T3 Connect registrar. Project T3 servers and agent CLIs stay in workers.
 FROM ${WORKSPACE_IMAGE} AS t3-controller
+# glibc: CVE-2026-136270 (HIGH), fixed in 2.41-12+deb13u6. The workspace stage
+# gets it through build-essential; this stage installs nothing that pulls it.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
-    && apt-get install -y --only-upgrade zlib1g libzstd1 \
+    && apt-get install -y --only-upgrade zlib1g libzstd1 libc6 libc-bin \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 agent
 COPY --from=build /agent-project-controller /usr/local/bin/agent-project-controller
