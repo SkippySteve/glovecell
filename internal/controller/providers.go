@@ -148,7 +148,7 @@ func (r *Reconciler) validateProviders(ctx context.Context, w *api.ProjectWorksp
 		// The brokered provider owns its hosts. A fixed HTTPS rule for the
 		// same host would bypass the grant check (and the cell token swap).
 		for _, rule := range w.Spec.HTTPS {
-			if slices.Contains(proxy.BrokeredProviders[p.Name], rule.Host) {
+			if slices.ContainsFunc(proxy.BrokeredProviders[p.Name], func(host string) bool { return proxy.RuleHostMatches(rule.Host, host) }) {
 				return fmt.Errorf("brokered provider %q manages %s; remove that HTTPS rule", p.Name, rule.Host)
 			}
 		}

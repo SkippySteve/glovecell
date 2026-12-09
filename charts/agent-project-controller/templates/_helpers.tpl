@@ -90,7 +90,7 @@ affinity:
 {{- define "apc.telemetryValidate" -}}
 {{- $t := .Values.telemetry }}
 {{- if $t.enabled }}
-{{- range $key := list "OTEL_EXPORTER_OTLP_ENDPOINT" "CELL_TELEMETRY_SCRAPER_JSON" "OTEL_EXPORTER_OTLP_HEADERS" }}
+{{- range $key := list "OTEL_EXPORTER_OTLP_ENDPOINT" "CELL_TELEMETRY_SCRAPER_JSON" "CELL_TOOL_HISTORY_PULLER_JSON" "OTEL_EXPORTER_OTLP_HEADERS" }}
 {{- if index $.Values.config $key }}
 {{- fail (printf "config.%s is set by the chart when telemetry.enabled; use telemetry.*" $key) }}
 {{- end }}
@@ -116,6 +116,18 @@ affinity:
 {{- end }}
 {{- if ne (default "cilium" (index .Values.config "NETWORK_PROVIDER" | toString)) "cilium" }}
 {{- fail "telemetry.cells.enabled requires NETWORK_PROVIDER=cilium" }}
+{{- end }}
+{{- end }}
+{{- $h := $t.cells.toolHistory }}
+{{- if $h.enabled }}
+{{- if not $t.cells.enabled }}
+{{- fail "telemetry.cells.toolHistory.enabled needs telemetry.cells.enabled" }}
+{{- end }}
+{{- if not (regexMatch "^https?://[^/?#]+(/[^?#]*)?$" ($h.endpoint | toString)) }}
+{{- fail "telemetry.cells.toolHistory.endpoint must be an http:// or https:// URL" }}
+{{- end }}
+{{- if not (and $h.destination.namespace $h.destination.podLabels) }}
+{{- fail "telemetry.cells.toolHistory.destination.namespace and podLabels are required (the puller's only egress besides the cells)" }}
 {{- end }}
 {{- end }}
 {{- if not (or $t.otlp.endpoint $t.cells.enabled $t.prometheus.podMonitors $t.dashboards.enabled) }}
@@ -182,4 +194,11 @@ podSelector:
 {{/* Non-empty when the console can sign providers in (providerBroker.consoleSignIn). */}}
 {{- define "apc.providerConsoleSignIn" -}}
 {{- if and .Values.providerBroker.enabled .Values.providerBroker.consoleSignIn }}true{{ end }}
+{{- end -}}
+
+
+{{/* The tool history puller's pod labels; the cells' policy admits exactly these. */}}
+{{- define "apc.toolHistoryLabels" -}}
+app.kubernetes.io/name: glovecell-tool-history-puller
+app.kubernetes.io/component: tool-history-puller
 {{- end -}}

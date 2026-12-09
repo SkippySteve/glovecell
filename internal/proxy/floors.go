@@ -110,7 +110,9 @@ func ProjectRulesConflictWithDeny(f PlatformFloors, rules []api.HTTPSRule) error
 				return fmt.Errorf("HTTPS rule host %q conflicts with platform deny.always", rule.Host)
 			}
 			if base, ok := strings.CutPrefix(rule.Host, "*."); ok {
-				if deny == "*."+base || hostMatches(deny, "probe."+base) {
+				// An exact denied host inside the wildcard stays denied per
+				// request (Allowed); only an equal denied wildcard conflicts.
+				if deny == "*."+base {
 					return fmt.Errorf("HTTPS rule host %q conflicts with platform deny.always", rule.Host)
 				}
 			}

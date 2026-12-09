@@ -3,12 +3,15 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/controller"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/githubpolicy"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/proxy"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -53,6 +56,11 @@ func (s *Server) accessRules(repository string, registries []string, https []api
 			return nil, err
 		}
 	}
+	// The controller makes the same check with its full list (access_policy.go).
+	protected := append(append(slices.Collect(maps.Keys(reserved)), proxy.ManagedProviderHosts()...), githubpolicy.Hosts...)
+	if err := proxy.ProtectedHostConflict(rules, protected); err != nil {
+		return nil, err
+	}
 	return rules, nil
 }
 
@@ -81,7 +89,7 @@ func (s *Server) changeAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	rules, err := s.accessRules(obj.Spec.Repository, request.Registries, *request.HTTPS)
 	if err != nil {
-		http.Error(w, "invalid HTTPS policy; use unique exact hosts, supported methods and literal path prefixes, excluding repository hosts", 400)
+		http.Error(w, "invalid HTTPS policy: "+err.Error(), 400)
 		return
 	}
 	var pods corev1.PodList

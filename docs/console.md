@@ -177,9 +177,33 @@ Custom. See [access levels](access-levels.md) for the control matrix and the Acc
 
 Open a sandbox and select **Internet** to inspect its HTTPS grants. Add initial
 destinations when opening a project, or pause an existing project and wait for
-**Paused** before changing them. Each destination specifies an exact lowercase
-hostname, supported methods and literal path prefixes. Path `/` allows the whole
-host. Registry presets expand to download hosts and do not restrict package
+**Paused** before changing them. Each destination specifies a lowercase
+hostname, supported methods and path prefixes. Path `/` (or `/*`) allows the
+whole host. Both may use `*`:
+
+- Host `*.example.com` matches exactly one label below `example.com`
+  (`api.example.com`, not `example.com` or `a.b.example.com`). The domain must
+  sit below a public suffix (`*.com` and `*.co.uk` are refused), and a
+  wildcard may not cover a host the controller manages: the Git host, the
+  brokered provider hosts and GitHub's. Name the other hosts exactly instead.
+  Zones that turn any label into an IP address (`nip.io`, `sslip.io` and
+  similar) are refused too: a wildcard there would reach any public server.
+  A rule that covers an API-key provider's host, exact or by wildcard, turns
+  that provider off for the sandbox (its key is never sent; the host is then
+  an ordinary allowed site), so keep wildcards clear of provider hosts.
+- In a path, `*` matches any characters within one segment, never `/`, and
+  the path is still a prefix: `/repos/*/issues` allows `/repos/a/issues/7` but
+  not `/repos/a/b/issues`. `**` is refused.
+
+Tick **WEBSOCKET** on a destination to let the agent open WebSockets (live
+two-way connections, such as a browser terminal) to its hosts and paths.
+`GET` alone does not allow them. The proxy checks the opening request but
+cannot see the messages that follow, each connection closes after an hour,
+and hosts where the proxy adds a credential (GitHub, model providers) never
+accept them (docs/security.md).
+
+A denied host inside a wildcard (the platform's `deny.always` list) stays
+denied. Registry presets expand to download hosts and do not restrict package
 names or versions. Removing every optional rule denies additional HTTPS access.
 
 Saving leaves the project paused. The API verifies that all worker and proxy

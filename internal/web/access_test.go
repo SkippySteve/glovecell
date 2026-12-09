@@ -144,3 +144,23 @@ func TestProjectAccessAuthenticationAndPausedState(t *testing.T) {
 		t.Fatal("running access edit", rec.Code)
 	}
 }
+
+func TestProjectAccessWildcards(t *testing.T) {
+	s, h, obj := accessFixture(t)
+	for rules, want := range map[string]string{
+		`[{"host":"*.example.com","methods":["GET"],"paths":["/"]}]`:        "covers git.example.com",
+		`[{"host":"*.com","methods":["GET"],"paths":["/"]}]`:                "public suffix",
+		`[{"host":"*.anthropic.com","methods":["GET"],"paths":["/"]}]`:      "covers api.anthropic.com",
+		`[{"host":"api.example.net","methods":["GET"],"paths":["/a/**"]}]`:  "** is not supported",
+		`[{"host":"api.example.net","methods":["GET"],"paths":["/a/%2a"]}]`: "invalid HTTPS path prefix",
+	} {
+		rec := accessRequest(h, s.Password, obj.ResourceVersion, rules)
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), want) {
+			t.Error(rules, rec.Code, rec.Body.String())
+		}
+	}
+	rec := accessRequest(h, s.Password, obj.ResourceVersion, `[{"host":"*.2026.example.net","methods":["GET","POST"],"paths":["/*","/api/*/items"]}]`)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+}

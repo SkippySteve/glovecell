@@ -84,8 +84,8 @@ func TestReferenceRulesRefuseWritesAndSharedWildcards(t *testing.T) {
 		{Host: "docs.example.com", Methods: []string{"POST"}, Paths: []string{"/upload"}, Source: "git:x#a"},
 		{Host: "*.github.io", Methods: []string{"GET"}, Paths: []string{"/"}, Source: "git:x#a"},
 		{Host: "codeberg.org", Methods: []string{"GET"}, Paths: []string{"/a/b.git/git-receive-pack"}, Source: "git:x#a"},
-		// A project's own rule never gets a wildcard.
-		{Host: "*.example.com", Methods: []string{"GET"}, Paths: []string{"/"}},
+		// A project's own wildcard stays below a public suffix (wildcards_test.go).
+		{Host: "*.com", Methods: []string{"GET"}, Paths: []string{"/"}},
 	} {
 		if Validate(Config{Rules: []api.HTTPSRule{rule}}) == nil {
 			t.Error("accepted", rule)

@@ -5,9 +5,10 @@
 // serves them, with the proxy's own counters, as Prometheus text on /metrics
 // for the cluster collector to scrape. Nothing leaves the cell by push.
 //
-// What it never keeps: spans, log bodies, prompts, tool arguments, file
-// contents, hosts, user or session identifiers, and the sender's resource
-// attributes. The cell's identity is the scrape target's namespace and pod,
+// What it never keeps: spans, log bodies, prompts, file contents, hosts, user
+// identifiers, and the sender's resource attributes. Tool inputs (commands,
+// arguments, paths) and session identifiers are kept only when tool history
+// is switched on, and then only until the puller has them (history.go). The cell's identity is the scrape target's namespace and pod,
 // which Kubernetes service discovery sets; a worker cannot name itself.
 package cellrelay
 
@@ -113,6 +114,7 @@ type Relay struct {
 	// ProxyMetrics, if set, is the proxy's loopback metrics URL merged into /metrics.
 	ProxyMetrics string
 	client       *http.Client
+	history      *History // nil: tool history off
 }
 
 func New() *Relay {

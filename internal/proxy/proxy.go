@@ -88,35 +88,48 @@ func Validate(c Config) error {
 		if r.Source != "" {
 			continue // validateReference
 		}
-		if len(r.Host) > 253 || !dnsHost.MatchString(r.Host) || net.ParseIP(r.Host) != nil {
-			return errors.New("HTTPS rules require exact lowercase DNS hosts")
+		if err := validateRuleHost(r.Host); err != nil {
+			return err
 		}
 		if len(r.Methods) == 0 || len(r.Paths) == 0 {
-			return errors.New("HTTPS rule requires methods and literal path prefixes")
+			return errors.New("HTTPS rule requires methods and path prefixes")
 		}
 		for _, m := range r.Methods {
 			switch m {
-			case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+			case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", WebSocketMethod:
 			default:
 				return errors.New("unsupported HTTPS method")
 			}
 		}
 		for _, p := range r.Paths {
-			if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "%?*\\#") || strings.Contains(p, "..") || strings.Contains(p, "//") {
-				return errors.New("invalid HTTPS path prefix")
+			if err := validateRulePath(p); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
 }
-func Allowed(c Config, host, method, path string) bool {
+
+// pathSafe refuses paths an upstream might read as another path.
+func pathSafe(path string) bool {
 	if strings.ContainsAny(path, "\\\x00") || strings.Contains(path, "//") {
 		return false
 	}
 	for _, seg := range strings.Split(path, "/") {
+		// Some upstreams drop ";parameters" before resolving dot segments, so
+		// "..;x" must count as "..".
+		seg, _, _ = strings.Cut(seg, ";")
 		if seg == ".." || seg == "." {
 			return false
 		}
+	}
+	return true
+}
+
+func Allowed(c Config, host, method, path string) bool {
+	// WEBSOCKET is a rule marker, never a request method (websocket.go).
+	if method == WebSocketMethod || !pathSafe(path) {
+		return false
 	}
 	// Platform deny, then platform allow, then project rules (APC #106).
 	if PlatformDenied(c.Platform, host) {
@@ -142,7 +155,7 @@ func Allowed(c Config, host, method, path string) bool {
 			continue
 		}
 		for _, p := range r.Paths {
-			if path == p || p == "/" || strings.HasPrefix(path, strings.TrimSuffix(p, "/")+"/") {
+			if pathMatches(p, path) {
 				return true
 			}
 		}
@@ -197,8 +210,11 @@ type Server struct {
 	grants         *grantBook
 	github         *githubBook
 	slots          chan struct{}
-	mu             sync.Mutex
-	certs          map[string]tls.Certificate
+	webSockets     chan struct{}
+	// webSocketLifetime caps each WebSocket (websocket.go).
+	webSocketLifetime time.Duration
+	mu                sync.Mutex
+	certs             map[string]tls.Certificate
 }
 
 func New(c Config, cert, key []byte) (*Server, error) {
@@ -216,7 +232,7 @@ func New(c Config, cert, key []byte) (*Server, error) {
 	if !ca.IsCA || time.Now().After(ca.NotAfter) {
 		return nil, errors.New("valid inspection CA required")
 	}
-	s := &Server{Config: c, CA: ca, Key: pair.PrivateKey, slots: make(chan struct{}, 32), certs: map[string]tls.Certificate{}, ReaderTransport: readerTransport()}
+	s := &Server{Config: c, CA: ca, Key: pair.PrivateKey, slots: make(chan struct{}, 32), webSockets: make(chan struct{}, maxWebSockets), webSocketLifetime: webSocketLifetime, certs: map[string]tls.Certificate{}, ReaderTransport: readerTransport()}
 	s.grants = newGrantBook()
 	s.github = newGitHubBook()
 	s.GrantTransport = newGrantTransport(s.dialPublic)
@@ -303,9 +319,25 @@ func (s *Server) certificate(host string) (tls.Certificate, error) {
 		return tls.Certificate{}, e
 	}
 	c := tls.Certificate{Certificate: [][]byte{der, s.CA.Raw}, PrivateKey: key, Leaf: leaf}
+	// A wildcard rule admits any number of names, so the cache is bounded:
+	// when full, expired entries go first, then the whole cache (a miss only
+	// costs a new leaf).
+	if len(s.certs) >= maxCachedCerts {
+		for name, cached := range s.certs {
+			if cached.Leaf == nil || !time.Now().Add(time.Minute).Before(cached.Leaf.NotAfter) {
+				delete(s.certs, name)
+			}
+		}
+		if len(s.certs) >= maxCachedCerts {
+			clear(s.certs)
+		}
+	}
 	s.certs[host] = c
 	return c, nil
 }
+
+// maxCachedCerts bounds the per-proxy leaf certificate cache.
+const maxCachedCerts = 256
 
 type bufferedConn struct {
 	net.Conn
@@ -469,8 +501,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.serveGrant(r.Context(), conn, raw, host, grant)
 			return
 		}
-		// Reject alternate authorities, escaped paths and protocol upgrades. HTTP/2 is inspected on its own path.
+		// A WebSocket handshake has its own gate (websocket.go): an explicit
+		// WEBSOCKET rule, no credentials, a lifetime cap.
 		traceRequestRoute(host, req)
+		if req.Header.Get("Upgrade") != "" {
+			s.serveWebSocket(tunnelCtx, conn, raw, reader, host, req)
+			return
+		}
+		// Reject alternate authorities and escaped paths. HTTP/2 is inspected on its own path.
 		if s.requestMalformed(host, req) {
 			traceRequestStatus(host, req, 403)
 			req.Body.Close()
@@ -590,8 +628,14 @@ func (s *Server) requestDenied(host string, req *http.Request) bool {
 // requestMalformed rejects alternate authorities, absolute targets, escaped
 // paths and protocol upgrades before any policy looks at the request.
 func (s *Server) requestMalformed(host string, req *http.Request) bool {
+	return targetMalformed(host, req) || req.Header.Get("Upgrade") != ""
+}
+
+// targetMalformed rejects alternate authorities, absolute targets, CONNECT
+// and escaped paths; WebSocket handshakes get the same check.
+func targetMalformed(host string, req *http.Request) bool {
 	reqHost := strings.TrimSuffix(req.Host, ":443")
-	return reqHost != host || req.URL.IsAbs() || req.Method == "CONNECT" || req.Header.Get("Upgrade") != "" || strings.Contains(req.URL.EscapedPath(), "%")
+	return reqHost != host || req.URL.IsAbs() || req.Method == "CONNECT" || strings.Contains(req.URL.EscapedPath(), "%")
 }
 
 // serveHTTP2 inspects each HTTP/2 stream. It is not an opaque tunnel.
@@ -774,7 +818,8 @@ func Run(ctx context.Context) error {
 			return e
 		}
 	}
-	server := &http.Server{Addr: ":3128", Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
+	// Tunnels (and WebSockets) inherit ctx, so shutting down Run ends them too.
+	server := &http.Server{Addr: ":3128", Handler: s, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10}
 	control := &http.Server{Addr: ControlAddress, Handler: s.ControlHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
 	listener, err := net.Listen("tcp", ControlAddress)
 	if err != nil {

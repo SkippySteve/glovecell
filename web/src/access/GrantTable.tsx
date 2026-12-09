@@ -42,6 +42,9 @@ export interface GrantTableProps<T> {
   testId?: string;
   // Initially open row (for example a host preselected by a blocked report).
   initiallyOpen?: string;
+  // Open row chosen by the caller (for example the rule being edited); when
+  // set, it replaces the table's own open row.
+  openRow?: string;
 }
 
 const SOON_MS = 15 * 60 * 1000;
@@ -61,7 +64,7 @@ export function ExpiryCell({expiry, now}: {expiry: Expiry; now: number}) {
 }
 
 export function GrantTable<T>(props: GrantTableProps<T>) {
-  const {title, label, rows, rowKey, rowLabel, columns, now, expiry, search, filters, bulk, actions, detail, empty, intro, toolbar, footer, loading, testId, initiallyOpen} = props;
+  const {title, label, rows, rowKey, rowLabel, columns, now, expiry, search, filters, bulk, actions, detail, empty, intro, toolbar, footer, loading, testId, initiallyOpen, openRow} = props;
   const id = useId();
   const [local, setLocal] = useState('');
   const [filter, setFilter] = useState('all');
@@ -137,7 +140,7 @@ export function GrantTable<T>(props: GrantTableProps<T>) {
           </thead>
           <tbody>
             {shown.map(r => {
-              const k = rowKey(r), expanded = open === k, extra = expanded && detail ? detail(r) : null;
+              const k = rowKey(r), expanded = (openRow ?? open) === k, extra = expanded && detail ? detail(r) : null;
               return [
                 <tr key={k} className={(selected.has(k) ? 'is-selected' : '') + (expanded ? ' is-open' : '')}>
                   {selectable ? <td className="sel"><input type="checkbox" checked={selected.has(k)} aria-label={'Select ' + (rowLabel ? rowLabel(r) : k)} onChange={() => toggle(k)} /></td> : null}

@@ -2,7 +2,7 @@ import {useId} from 'react';
 import type {HTTPSRule, Method} from './api';
 import {Button, CheckBoxItem, Input, TextArea} from './ui';
 
-export const METHODS: Method[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+export const METHODS: Method[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'WEBSOCKET'];
 // Paths are edited as text so a trailing blank line does not vanish while typing.
 export interface RuleDraft { key: number; host: string; methods: Method[]; paths: string }
 let nextKey = 0;

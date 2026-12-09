@@ -167,9 +167,12 @@ func TestPathBoundaries(t *testing.T) {
 	if !Allowed(c, "api.example.com", "GET", "/v1/project/items") {
 		t.Error("child path denied")
 	}
-	c.Rules[0].Host = "*.example.com"
-	if Validate(c) == nil {
-		t.Fatal("wildcard accepted")
+	// A bare wildcard and a wildcard on a public suffix stay refused.
+	for _, host := range []string{"*", "*.com", "*.co.uk", "*.github.io", "*.nip.io", "*.a.sslip.io", "a.*.example.com", "**.example.com", "*example.com", "*.*.example.com", "*.10.0.0.1"} {
+		c.Rules[0].Host = host
+		if Validate(c) == nil {
+			t.Error("wildcard accepted", host)
+		}
 	}
 	if !strings.Contains(c.Rules[0].Host, "*") {
 		t.Fatal("test fixture")
