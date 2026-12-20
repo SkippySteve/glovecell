@@ -43,7 +43,27 @@ var telemetryEnv = []corev1.EnvVar{
 	{Name: "CLAUDE_CODE_ENABLE_TELEMETRY", Value: "1"},
 }
 
+// historyEnv is added to telemetryEnv when tool history is on: Claude Code
+// then puts the tool's input (command, arguments, path) on its tool events.
+var historyEnv = []corev1.EnvVar{{Name: "OTEL_LOG_TOOL_DETAILS", Value: "1"}}
+
+// workerTelemetryEnv is the worker's telemetry settings for one mode.
+func workerTelemetryEnv(history bool) []corev1.EnvVar {
+	out := append([]corev1.EnvVar{}, telemetryEnv...)
+	if history {
+		out = append(out, historyEnv...)
+	}
+	return out
+}
+
+// The relay's tool history parts: an env switch and a port.
+var relayHistoryEnv = corev1.EnvVar{Name: cellrelay.HistoryEnv, Value: "on"}
+var relayHistoryPort = corev1.ContainerPort{Name: "history", ContainerPort: network.TelemetryHistoryPort}
+
 func isTelemetryEnv(name string) bool {
+	if name == historyEnv[0].Name {
+		return true
+	}
 	for _, e := range telemetryEnv {
 		if e.Name == name {
 			return true
@@ -54,7 +74,8 @@ func isTelemetryEnv(name string) bool {
 
 // addCellTelemetry adds the relay container, the proxy's loopback metrics
 // listener and the scrape annotations to a proxy Deployment.
-func addCellTelemetry(d *appsv1.Deployment, image string, security *corev1.SecurityContext) {
+// With history, the relay also keeps tool inputs for the puller (cellrelay/history.go).
+func addCellTelemetry(d *appsv1.Deployment, image string, security *corev1.SecurityContext, history bool) {
 	pod := &d.Spec.Template
 	for i := range pod.Spec.Containers {
 		if pod.Spec.Containers[i].Name == "proxy" {
@@ -65,11 +86,16 @@ func addCellTelemetry(d *appsv1.Deployment, image string, security *corev1.Secur
 		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("32Mi")},
 		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("200m"), corev1.ResourceMemory: resource.MustParse("64Mi")},
 	}
-	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{
+	relay := corev1.Container{
 		Name: relayContainer, Image: image, Args: []string{"telemetry-relay"}, SecurityContext: security.DeepCopy(), Resources: resources,
 		Ports:          []corev1.ContainerPort{{Name: "otlp", ContainerPort: network.TelemetryIntakePort}, {Name: "metrics", ContainerPort: network.TelemetryMetricsPort}},
 		ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: fromInt(network.TelemetryIntakePort)}}},
-	})
+	}
+	if history {
+		relay.Env = []corev1.EnvVar{relayHistoryEnv}
+		relay.Ports = append(relay.Ports, relayHistoryPort)
+	}
+	pod.Spec.Containers = append(pod.Spec.Containers, relay)
 	if pod.Annotations == nil {
 		pod.Annotations = map[string]string{}
 	}
@@ -136,11 +162,12 @@ func stripTelemetryEnv(spec map[string]any) {
 // telemetryPartsEqual compares only the telemetry parts of two proxy pod
 // templates: the relay container, the proxy's metrics env and the annotations.
 func telemetryPartsEqual(got, want corev1.PodTemplateSpec) bool {
-	part := func(t corev1.PodTemplateSpec) (bool, string, map[string]string) {
-		relay, metrics := false, "absent"
+	part := func(t corev1.PodTemplateSpec) (bool, bool, string, map[string]string) {
+		relay, history, metrics := false, false, "absent"
 		for _, c := range t.Spec.Containers {
 			if c.Name == relayContainer {
 				relay = true
+				history = relayHasHistory(c)
 			}
 			for _, e := range c.Env {
 				if c.Name == "proxy" && e.Name == proxy.MetricsAddressEnv {
@@ -159,11 +186,11 @@ func telemetryPartsEqual(got, want corev1.PodTemplateSpec) bool {
 				ann[k] = v
 			}
 		}
-		return relay, metrics, ann
+		return relay, history, metrics, ann
 	}
-	gr, gm, ga := part(got)
-	wr, wm, wa := part(want)
-	if gr != wr || gm != wm || len(ga) != len(wa) {
+	gr, gh, gm, ga := part(got)
+	wr, wh, wm, wa := part(want)
+	if gr != wr || gh != wh || gm != wm || len(ga) != len(wa) {
 		return false
 	}
 	for k, v := range wa {
@@ -184,6 +211,9 @@ func relayMatches(got, want corev1.PodTemplateSpec) bool {
 	if g == nil || w == nil {
 		return true
 	}
+	// Tool history switched on or off is not drift (telemetryPartsEqual
+	// sees it); compare the rest.
+	g, w = withoutHistory(*g), withoutHistory(*w)
 	strict := func(c *corev1.Container) corev1.Container {
 		return corev1.Container{Name: c.Name, Command: c.Command, Args: c.Args, Env: c.Env, EnvFrom: c.EnvFrom, VolumeMounts: c.VolumeMounts,
 			VolumeDevices: c.VolumeDevices, WorkingDir: c.WorkingDir, Lifecycle: c.Lifecycle, Stdin: c.Stdin, StdinOnce: c.StdinOnce, TTY: c.TTY,
@@ -207,6 +237,45 @@ func relayMatches(got, want corev1.PodTemplateSpec) bool {
 	}
 	// Defaulted fields (probe timings, resource formats) are compared one way.
 	return contains(g.Resources, w.Resources) && contains(g.ReadinessProbe, w.ReadinessProbe) && g.LivenessProbe == nil && g.StartupProbe == nil
+}
+
+// relayHasHistory reports whether a relay container has exactly the history
+// switch and port. Anything else history-like is left for relayMatches to
+// report as drift.
+func relayHasHistory(c corev1.Container) bool {
+	env, port := false, false
+	for _, e := range c.Env {
+		env = env || (e == relayHistoryEnv)
+	}
+	for _, p := range c.Ports {
+		port = port || (p.Name == relayHistoryPort.Name && p.ContainerPort == relayHistoryPort.ContainerPort && p.HostPort == 0 && p.HostIP == "")
+	}
+	return env && port
+}
+
+// withoutHistory returns a copy of a relay container without exactly the
+// history switch and port.
+func withoutHistory(c corev1.Container) *corev1.Container {
+	if !relayHasHistory(c) {
+		return &c
+	}
+	env := []corev1.EnvVar{}
+	for _, e := range c.Env {
+		if e != relayHistoryEnv {
+			env = append(env, e)
+		}
+	}
+	if len(env) == 0 {
+		env = nil
+	}
+	ports := []corev1.ContainerPort{}
+	for _, p := range c.Ports {
+		if p.Name != relayHistoryPort.Name {
+			ports = append(ports, p)
+		}
+	}
+	c.Env, c.Ports = env, ports
+	return &c
 }
 
 func findRelay(t corev1.PodTemplateSpec) *corev1.Container {
@@ -246,7 +315,8 @@ func withScrapeAnnotations(current, want map[string]string) map[string]string {
 }
 
 // telemetryEnvState classifies a Sandbox workspace container's telemetry
-// settings: none of them, exactly the expected set, or anything else.
+// settings: none of them ("absent"), exactly the counters set ("counters"),
+// exactly the counters set plus tool details ("history"), or anything else.
 func telemetryEnvState(spec map[string]any) string {
 	pod, _ := spec["podTemplate"].(map[string]any)
 	body, _ := pod["spec"].(map[string]any)
@@ -274,20 +344,25 @@ func telemetryEnvState(spec map[string]any) string {
 	if len(found) == 0 {
 		return "absent"
 	}
-	if len(found) != len(telemetryEnv) {
-		return "other"
-	}
-	for _, e := range telemetryEnv {
-		if found[e.Name] != e.Value {
-			return "other"
+	for state, history := range map[string]bool{"counters": false, "history": true} {
+		want := workerTelemetryEnv(history)
+		if len(found) != len(want) {
+			continue
+		}
+		match := true
+		for _, e := range want {
+			match = match && found[e.Name] == e.Value
+		}
+		if match {
+			return state
 		}
 	}
-	return "expected"
+	return "other"
 }
 
 // reconcileTelemetryEnv brings a Sandbox's worker telemetry settings to the
-// expected state. Only "absent" and the exact expected set are valid; any
-// other value is drift. A change is applied only while no worker pod runs,
+// expected state. Only "absent" and the exact counters or history sets are
+// valid; any other value is drift. A change is applied only while no worker pod runs,
 // so switching cell telemetry never restarts a worker: a running cell picks
 // it up after its next pause and resume.
 func (r *Reconciler) reconcileTelemetryEnv(ctx context.Context, w *api.ProjectWorkspace, current *unstructured.Unstructured, got, want map[string]any) error {

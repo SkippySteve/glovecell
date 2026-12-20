@@ -1810,8 +1810,9 @@ func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *co
 		configureProxyRuntimeHealth(proxyDeployment, raw, s.Data["ca.crt"])
 	}
 	cellTelemetry := network.CellTelemetry(r.Network) != nil
+	toolHistory := cellTelemetry && network.ToolHistory(r.Network) != nil
 	if cellTelemetry {
-		addCellTelemetry(proxyDeployment, r.Config.proxyImage(), security)
+		addCellTelemetry(proxyDeployment, r.Config.proxyImage(), security, toolHistory)
 	}
 	r.Config.ProxyScheduling.Apply(&proxyDeployment.Spec.Template.Spec)
 	if w.Spec.DesiredState == api.DesiredPaused {
@@ -1830,7 +1831,7 @@ func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *co
 	mounts := []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}, {Name: "identity", MountPath: "/identity", ReadOnly: true}, {Name: "trust", MountPath: "/trust", ReadOnly: true}, {Name: "model", MountPath: "/run/model", ReadOnly: true}, {Name: "scratch", MountPath: "/tmp"}}
 	workerEnv := env
 	if cellTelemetry {
-		workerEnv = append(append([]corev1.EnvVar{}, env...), telemetryEnv...)
+		workerEnv = append(append([]corev1.EnvVar{}, env...), workerTelemetryEnv(toolHistory)...)
 	}
 	workerlabels := labels(w)
 	workerlabels["projects.agentwork.dev/role"] = "worker"

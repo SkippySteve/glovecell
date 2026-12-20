@@ -13,6 +13,9 @@ Code) keep using [brokered providers](brokered-providers.md).
 
 ## Adding an endpoint
 
+In the console, open **Providers**, then **Add endpoint**
+([console](console.md#providers)). The API below does the same.
+
 An endpoint has an id (a DNS label of at most 30 characters, such as
 `abliterated`), an HTTPS base URL, the model names to offer, an optional
 display name, and the API key. Add or change one with a signed-in OIDC
@@ -140,4 +143,3 @@ restart` if the background service is running) so it reads the new list.
   host shared with another endpoint.
 - Providers that are not OpenAI-compatible. OpenCode's other provider packages
   could be added later, with their own proxy rules.
-- A console page; until it lands, use the API above.

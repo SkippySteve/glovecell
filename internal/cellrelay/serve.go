@@ -77,23 +77,33 @@ func Run(ctx context.Context) error {
 	}
 	intake := &http.Server{Addr: IntakeAddress, Handler: r.Intake(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	metrics := &http.Server{Addr: MetricsAddress, Handler: r.MetricsHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
-	failures := make(chan error, 2)
-	for _, s := range []*http.Server{intake, metrics} {
+	servers := []*http.Server{intake, metrics}
+	if os.Getenv(HistoryEnv) == "on" {
+		r.EnableHistory()
+		servers = append(servers, &http.Server{Addr: HistoryAddress, Handler: r.HistoryHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10})
+	}
+	failures := make(chan error, len(servers))
+	for _, s := range servers {
 		go func(s *http.Server) {
 			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				failures <- err
 			}
 		}(s)
 	}
-	slog.Info("cell telemetry relay listening", "intake", IntakeAddress, "metrics", MetricsAddress)
+	slog.Info("cell telemetry relay listening", "intake", IntakeAddress, "metrics", MetricsAddress, "toolHistory", r.history != nil)
 	select {
 	case <-ctx.Done():
 	case err := <-failures:
-		_ = intake.Close()
-		_ = metrics.Close()
+		for _, s := range servers {
+			_ = s.Close()
+		}
 		return err
 	}
 	c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return errors.Join(intake.Shutdown(c), metrics.Shutdown(c))
+	errs := []error{}
+	for _, s := range servers {
+		errs = append(errs, s.Shutdown(c))
+	}
+	return errors.Join(errs...)
 }

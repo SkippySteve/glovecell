@@ -1,0 +1,169 @@
+{{- $t := .Values.telemetry }}
+{{- if and $t.enabled $t.cells.enabled $t.cells.toolHistory.enabled }}
+{{- $h := $t.cells.toolHistory }}
+{{- $dnsNamespace := default "kube-system" (index .Values.config "DNS_SERVICE_NAMESPACE") }}
+# Cell tool history puller (docs/installation.md, "Cell tool history"): reads
+# each cell relay's tool history on :9466, forwards it to
+# telemetry.cells.toolHistory.endpoint, then acknowledges it. Its only cluster
+# access is listing EndpointSlices; it holds no credential for any cell.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tool-history-puller
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "apc.policyPrefix" . }}-tool-history-puller
+rules:
+  # Finds the cells' proxy pods (their proxy Service's EndpointSlices).
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "apc.policyPrefix" . }}-tool-history-puller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "apc.policyPrefix" . }}-tool-history-puller
+subjects:
+  - kind: ServiceAccount
+    name: tool-history-puller
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tool-history-puller
+  labels:
+{{ include "apc.toolHistoryLabels" . | indent 4 }}
+spec:
+  # One puller: the relay hands each event to whoever acknowledges first.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+{{ include "apc.toolHistoryLabels" . | indent 6 }}
+  template:
+    metadata:
+      labels:
+{{ include "apc.toolHistoryLabels" . | indent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9464"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: tool-history-puller
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+{{- with .Values.controllerImagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+{{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: puller
+          image: {{ required "controllerImage must be a digest-pinned image" .Values.controllerImage | quote }}
+          args: [tool-history-puller]
+          env:
+            - name: TOOL_HISTORY_ENDPOINT
+              value: {{ $h.endpoint | quote }}
+            - name: TOOL_HISTORY_INTERVAL
+              value: {{ $h.interval | quote }}
+{{- if $h.headersSecret }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $h.headersSecret | quote }}
+                  key: {{ $h.headersKey | quote }}
+{{- end }}
+          ports:
+            - name: metrics
+              containerPort: 9464
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+          resources:
+{{ toYaml $h.resources | indent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+# The puller reaches the API server, DNS, each cell proxy's history port and
+# the endpoint's pods, nothing else. Only the telemetry collector may read
+# its /metrics.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tool-history-puller
+spec:
+  endpointSelector:
+    matchLabels:
+{{ include "apc.toolHistoryLabels" . | indent 6 }}
+{{- if $t.collector.namespace }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $t.collector.namespace | quote }}
+{{- range $k, $v := $t.collector.podLabels }}
+            {{ $k }}: {{ $v | quote }}
+{{- end }}
+      toPorts:
+        - ports:
+            - port: "9464"
+              protocol: TCP
+{{- else }}
+  ingressDeny:
+    - fromEntities: [all]
+{{- end }}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $dnsNamespace }}
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    # Every cell's proxy pod, history port only (the cells admit this pod there).
+    - toEndpoints:
+        - matchLabels:
+            projects.agentwork.dev/role: proxy
+          matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+      toPorts:
+        - ports:
+            - port: "9466"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $h.destination.namespace | quote }}
+{{- range $k, $v := $h.destination.podLabels }}
+            {{ $k }}: {{ $v | quote }}
+{{- end }}
+      toPorts:
+        - ports:
+            - port: {{ $h.destination.port | quote }}
+              protocol: TCP
+{{- end }}

@@ -211,8 +211,8 @@ the owner (the broker validates the file, refuses a different Cursor account
 unless you choose to replace it, clears any interrupted renewal first, writes
 the file atomically and reads it back through the renewal path before saying done).
 
-1. **Console (Connect).** Open any sandbox, **Credentials**, *Your
-   subscription logins*, **Connect**. The broker starts a short-lived
+1. **Console (Connect).** Open **Providers**, *Your subscription logins*,
+   **Connect**. The broker starts a short-lived
    `<provider>-login` pod (the workspace image, no service account token,
    emptyDir volumes only, no login volume, network only to that provider's
    sign-in hosts), runs the provider's own sign-in (`grok login

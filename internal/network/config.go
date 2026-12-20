@@ -34,11 +34,22 @@ func FromEnvironment() (Provider, error) {
 		}
 		telemetry = &value
 	}
+	var history *Scraper
+	if raw := os.Getenv("CELL_TOOL_HISTORY_PULLER_JSON"); raw != "" {
+		var value Scraper
+		if err := decodeConfiguration(raw, &value); err != nil || value.Validate() != nil {
+			return nil, errors.New("invalid cell tool history puller configuration")
+		}
+		history = &value
+	}
 	switch get("NETWORK_PROVIDER", "cilium") {
 	case "cilium":
-		p := Cilium{ClusterDomain: resolver.ClusterDomain, DNSNamespace: resolver.DNSNamespace, DNSService: resolver.DNSService, DirectDNS: resolver.DirectDNS, Gateway: gateway, Telemetry: telemetry}
+		p := Cilium{ClusterDomain: resolver.ClusterDomain, DNSNamespace: resolver.DNSNamespace, DNSService: resolver.DNSService, DirectDNS: resolver.DirectDNS, Gateway: gateway, Telemetry: telemetry, History: history}
 		return p, p.Validate()
 	case "network-policy":
+		if history != nil {
+			return nil, errors.New("cell tool history requires the Cilium network provider")
+		}
 		p := NetworkPolicy{Resolver: resolver, Gateway: gateway, Telemetry: telemetry, EnforcementAcknowledged: os.Getenv("NETWORK_POLICY_ENFORCEMENT_ACKNOWLEDGED") == "true"}
 		if err := decodeConfiguration(os.Getenv("NETWORK_POLICY_CLUSTER_CIDRS_JSON"), &p.ClusterCIDRs); err != nil {
 			return nil, errors.New("invalid NetworkPolicy cluster CIDRs")

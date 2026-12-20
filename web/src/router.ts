@@ -19,7 +19,7 @@ export type WorkspaceKind = 'sandbox' | 'project';
 export const sectionsFor = (kind: WorkspaceKind, runs: boolean) => SECTIONS.filter(([key]) => kind === 'sandbox' ? key !== 'runs' || runs : key !== 'runs' && key !== 'settings');
 
 export type Route = {view: 'home'} | {view: 'new'} | {view: 'attention'} | {view: 'sandboxes'} | {view: 'projects'}
-  | {view: 'project'; name: string; section: Section} | {view: 'sandbox'; id: string; section: Section} | {view: 'runs'} | {view: 'run'; id: string} | {view: 'orca'} | {view: 'hub'};
+  | {view: 'project'; name: string; section: Section} | {view: 'sandbox'; id: string; section: Section} | {view: 'runs'} | {view: 'run'; id: string} | {view: 'orca'} | {view: 'hub'} | {view: 'providers'};
 
 export const homeHref = () => '#/';
 export const attentionHref = () => '#/attention';
@@ -30,6 +30,7 @@ export const projectHref = (name: string, section?: Section) => '#/projects/' + 
 export const sandboxHref = (id: string, section?: Section) => '#/sandboxes/' + encodeURIComponent(id) + (section && section !== 'overview' ? '/' + section : '');
 export const orcaHref = () => '#/orca';
 export const hubHref = () => '#/hub';
+export const providersHref = () => '#/providers';
 export const navigate = (hash: string) => { location.hash = hash; };
 
 // A section may keep view state (filter, page, page size) in a query after the
@@ -50,6 +51,7 @@ export function parse(hash: string): Route {
   if (parts[0] === 'new') return {view: 'new'};
   if (parts[0] === 'orca') return {view: 'orca'};
   if (parts[0] === 'hub') return {view: 'hub'};
+  if (parts[0] === 'providers') return {view: 'providers'};
   if (parts[0] === 'attention' || parts[0] === 'inbox') return {view: 'attention'};
   if (parts[0] === 'projects') return parts[1] ? {view: 'project', name: parts[1], section: toSection(parts[2])} : {view: 'projects'};
   if (parts[0] === 'sandboxes') return parts[1] ? {view: 'sandbox', id: parts[1], section: toSection(parts[2])} : {view: 'sandboxes'};
@@ -71,6 +73,7 @@ export function hrefOf(route: Route): string {
     case 'run': return '#/runs/' + encodeURIComponent(route.id);
     case 'orca': return orcaHref();
     case 'hub': return hubHref();
+    case 'providers': return providersHref();
   }
 }
 
@@ -90,6 +93,7 @@ export function breadcrumbs(route: Route): Crumb[] {
     case 'run': return [home, {label: 'Runs', href: '#/runs'}, {label: route.id}];
     case 'orca': return [home, {label: 'Orca projects'}];
     case 'hub': return [home, {label: 'Hub'}];
+    case 'providers': return [home, {label: 'Providers'}];
   }
 }
 

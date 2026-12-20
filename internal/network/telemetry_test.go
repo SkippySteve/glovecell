@@ -97,3 +97,64 @@ func TestCellTelemetryConfiguration(t *testing.T) {
 		t.Fatal("NetworkPolicy provider accepted cell telemetry")
 	}
 }
+
+func TestToolHistoryRuleOnlyForThePuller(t *testing.T) {
+	puller := &Scraper{Namespace: "glovecell-system", Selector: map[string]string{"app.kubernetes.io/component": "tool-history-puller"}}
+	counters := specs(Cilium{Telemetry: collector}.Objects("apc-x", "uid", []string{"git.example.com"}))
+	if strings.Contains(encoded(counters["proxy"]), "9466") {
+		t.Fatal("history port open without a puller")
+	}
+	on := specs(Cilium{Telemetry: collector, History: puller}.Objects("apc-x", "uid", []string{"git.example.com"}))
+	for _, name := range []string{"worker", "proxy"} {
+		if encoded(StripTelemetry(on[name])) != encoded(StripTelemetry(counters[name])) {
+			t.Fatalf("%s: switching history on changes more than telemetry rules", name)
+		}
+	}
+	if strings.Contains(encoded(on["worker"]), "9466") || encoded(on["proxy"]["egress"]) != encoded(counters["proxy"]["egress"]) {
+		t.Fatal("history opened worker or proxy egress")
+	}
+	var history []string
+	for _, rule := range on["proxy"]["ingress"].([]any) {
+		if e := encoded(rule); strings.Contains(e, `"port":"9466"`) {
+			history = append(history, e)
+			if strings.Contains(e, "9464") || strings.Contains(e, "4318") {
+				t.Errorf("history rule shares ports: %s", e)
+			}
+		} else if strings.Contains(e, "glovecell-system") {
+			t.Errorf("puller reaches another port: %s", e)
+		}
+	}
+	if len(history) != 1 || !strings.Contains(history[0], `"k8s:io.kubernetes.pod.namespace":"glovecell-system"`) ||
+		!strings.Contains(history[0], `"k8s:app.kubernetes.io/component":"tool-history-puller"`) || strings.Contains(history[0], `"rules"`) {
+		t.Fatalf("history rule wrong: %v", history)
+	}
+	if (Cilium{History: puller}).Validate() == nil {
+		t.Fatal("history accepted without cell telemetry")
+	}
+}
+
+func TestToolHistoryConfiguration(t *testing.T) {
+	t.Setenv("NETWORK_PROVIDER", "cilium")
+	t.Setenv("CELL_TELEMETRY_SCRAPER_JSON", `{"namespace":"monitoring","selector":{"app":"collector"}}`)
+	if p, err := FromEnvironment(); err != nil || ToolHistory(p) != nil {
+		t.Fatal("tool history must be off by default")
+	}
+	t.Setenv("CELL_TOOL_HISTORY_PULLER_JSON", `{"namespace":"glovecell-system","selector":{"app.kubernetes.io/component":"tool-history-puller"}}`)
+	p, err := FromEnvironment()
+	if err != nil || ToolHistory(p) == nil || ToolHistory(p).Namespace != "glovecell-system" {
+		t.Fatalf("puller not configured: %v", err)
+	}
+	t.Setenv("CELL_TOOL_HISTORY_PULLER_JSON", `{"namespace":"x","selector":{}}`)
+	if _, err := FromEnvironment(); err == nil {
+		t.Error("accepted a puller without a selector")
+	}
+	t.Setenv("CELL_TOOL_HISTORY_PULLER_JSON", `{"namespace":"glovecell-system","selector":{"a":"b"}}`)
+	t.Setenv("CELL_TELEMETRY_SCRAPER_JSON", "")
+	if _, err := FromEnvironment(); err == nil {
+		t.Error("accepted tool history without cell telemetry")
+	}
+	t.Setenv("NETWORK_PROVIDER", "network-policy")
+	if _, err := FromEnvironment(); err == nil {
+		t.Error("NetworkPolicy provider accepted tool history")
+	}
+}

@@ -366,3 +366,98 @@ func TestMetricsRuleWithL7HTTPIsUpgradedToL4(t *testing.T) {
 		t.Fatalf("metrics rule not upgraded to L4: %s", spec)
 	}
 }
+
+var testPuller = &network.Scraper{Namespace: "glovecell-system", Selector: map[string]string{"app.kubernetes.io/component": "tool-history-puller"}}
+
+func relayHistory(d appsv1.Deployment) bool {
+	if c := findRelay(d.Spec.Template); c != nil {
+		return relayHasHistory(*c)
+	}
+	return false
+}
+
+func TestSwitchingToolHistoryMigratesCellsWithoutWorkerRestart(t *testing.T) {
+	ctx := context.Background()
+	r, w, _ := fixture(t)
+	r.Network = provider{network.Cilium{Telemetry: testScraper}}
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	ns := namespace(w)
+	worker := runningWorker(t, r, w)
+	countersEnv := workerEnvJSON(t, r, ns)
+	if relayHistory(proxyDeployment(t, r, ns)) || strings.Contains(cnpSpec(t, r, ns, "proxy"), "9466") || strings.Contains(countersEnv, "OTEL_LOG_TOOL_DETAILS") {
+		t.Fatal("tool history on without a puller")
+	}
+
+	r.Network = provider{network.Cilium{Telemetry: testScraper, History: testPuller}}
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatalf("switching history on failed for an existing cell: %v", err)
+	}
+	if !relayHistory(proxyDeployment(t, r, ns)) || !strings.Contains(cnpSpec(t, r, ns, "proxy"), "9466") {
+		t.Fatal("existing cell's relay and policy not migrated to tool history")
+	}
+	if workerEnvJSON(t, r, ns) != countersEnv {
+		t.Fatal("switching history on rewrote a running worker's template")
+	}
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatalf("second reconcile after migration: %v", err)
+	}
+	_ = r.Delete(ctx, worker)
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if env := workerEnvJSON(t, r, ns); !strings.Contains(env, `"name":"OTEL_LOG_TOOL_DETAILS","value":"1"`) {
+		t.Fatalf("tool details not set while the worker was stopped: %s", env)
+	}
+
+	worker = runningWorker(t, r, w)
+	r.Network = provider{network.Cilium{Telemetry: testScraper}}
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatalf("switching history off failed: %v", err)
+	}
+	if relayHistory(proxyDeployment(t, r, ns)) || strings.Contains(cnpSpec(t, r, ns, "proxy"), "9466") {
+		t.Fatal("switching history off left the relay list or port open")
+	}
+	_ = r.Delete(ctx, worker)
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if workerEnvJSON(t, r, ns) != countersEnv {
+		t.Fatal("tool details not removed while the worker was stopped")
+	}
+}
+
+func TestTamperedRelayHistoryIsDrift(t *testing.T) {
+	for name, tamper := range map[string]func(*corev1.Container){
+		"switch without port": func(c *corev1.Container) { c.Env = []corev1.EnvVar{relayHistoryEnv} },
+		"other port": func(c *corev1.Container) {
+			c.Ports = append(c.Ports, corev1.ContainerPort{Name: "history", ContainerPort: 9999})
+		},
+		"host port": func(c *corev1.Container) {
+			c.Env = []corev1.EnvVar{relayHistoryEnv}
+			c.Ports = append(c.Ports, corev1.ContainerPort{Name: "history", ContainerPort: network.TelemetryHistoryPort, HostPort: network.TelemetryHistoryPort})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			r, w, _ := fixture(t)
+			r.Network = provider{network.Cilium{Telemetry: testScraper}}
+			if err := r.ensure(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			d := proxyDeployment(t, r, namespace(w))
+			for i := range d.Spec.Template.Spec.Containers {
+				if d.Spec.Template.Spec.Containers[i].Name == relayContainer {
+					tamper(&d.Spec.Template.Spec.Containers[i])
+				}
+			}
+			if err := r.Update(ctx, &d); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.ensure(ctx, w); err == nil || !strings.Contains(err.Error(), "proxy deployment drift") {
+				t.Fatalf("tampered relay accepted: %v", err)
+			}
+		})
+	}
+}

@@ -242,3 +242,90 @@ func TestChartProviderBrokerTelemetry(t *testing.T) {
 		t.Fatalf("collector egress while telemetry is off: %s", policy)
 	}
 }
+
+// Tool history: off by default even with cell telemetry on. On, the
+// controller gets the puller's selector, and the puller can only list
+// EndpointSlices and reach DNS, the cells' history port and its endpoint.
+func TestChartCellToolHistory(t *testing.T) {
+	requireHelm(t)
+	_, off, err := renderChart(t, telemetryValues(fullTelemetry()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := dig(controllerConfig(t, off), "data", "CELL_TOOL_HISTORY_PULLER_JSON"); v != "" {
+		t.Fatalf("tool history on by default: %v", v)
+	}
+	if find(off, "Deployment", "tool-history-puller") != nil {
+		t.Fatal("puller rendered while off")
+	}
+
+	history := map[string]any{"enabled": true, "endpoint": "http://otel.monitoring.svc:4318", "headersSecret": "otlp-auth",
+		"destination": map[string]any{"namespace": "monitoring", "podLabels": map[string]any{"app": "otel"}, "port": 4318}}
+	tv := fullTelemetry()
+	tv["cells"] = map[string]any{"enabled": true, "toolHistory": history}
+	_, on, err := renderChart(t, telemetryValues(tv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selector map[string]any
+	raw, _ := dig(controllerConfig(t, on), "data", "CELL_TOOL_HISTORY_PULLER_JSON").(string)
+	if err := json.Unmarshal([]byte(raw), &selector); err != nil {
+		t.Fatalf("puller selector %q: %v", raw, err)
+	}
+	if dig(selector, "selector", "app.kubernetes.io/component") != "tool-history-puller" {
+		t.Fatalf("puller selector %v", selector)
+	}
+	d := find(on, "Deployment", "tool-history-puller")
+	if d == nil {
+		t.Fatal("puller not rendered")
+	}
+	labels := dig(d, "spec", "template", "metadata", "labels").(map[string]any)
+	for k, v := range dig(selector, "selector").(map[string]any) {
+		if labels[k] != v {
+			t.Fatalf("pod label %s=%v does not match the cells' admitted selector", k, labels[k])
+		}
+	}
+	env := containerEnv(t, d)
+	if env["TOOL_HISTORY_ENDPOINT"] != "http://otel.monitoring.svc:4318" || env["OTEL_EXPORTER_OTLP_HEADERS"] == nil {
+		t.Fatalf("puller env %v", env)
+	}
+	role := find(on, "ClusterRole", "")
+	for _, o := range on {
+		if dig(o, "kind") == "ClusterRole" && strings.HasSuffix(dig(o, "metadata", "name").(string), "-tool-history-puller") {
+			role = o
+		}
+	}
+	rules, _ := json.Marshal(dig(role, "rules"))
+	if string(rules) != `[{"apiGroups":["discovery.k8s.io"],"resources":["endpointslices"],"verbs":["list"]}]` {
+		t.Fatalf("puller may do more than list EndpointSlices: %s", rules)
+	}
+	policy, _ := json.Marshal(dig(find(on, "CiliumNetworkPolicy", "tool-history-puller"), "spec"))
+	for _, want := range []string{`"port":"9466"`, `"projects.agentwork.dev/role":"proxy"`, `"k8s:io.kubernetes.pod.namespace":"monitoring"`, `"kube-apiserver"`} {
+		if !strings.Contains(string(policy), want) {
+			t.Errorf("puller policy lacks %s: %s", want, policy)
+		}
+	}
+	if strings.Contains(string(policy), "toFQDNs") || strings.Contains(string(policy), `"world"`) || strings.Contains(string(policy), `"9464"},{"port"`) {
+		t.Errorf("puller policy too wide: %s", policy)
+	}
+
+	for name, change := range map[string]func(h, cells map[string]any){
+		"without cells":      func(_, cells map[string]any) { cells["enabled"] = false },
+		"no endpoint":        func(h, _ map[string]any) { h["endpoint"] = "" },
+		"grpc endpoint":      func(h, _ map[string]any) { h["endpoint"] = "grpc://otel:4317" },
+		"no destination":     func(h, _ map[string]any) { h["destination"] = map[string]any{} },
+		"destination no pod": func(h, _ map[string]any) { h["destination"] = map[string]any{"namespace": "monitoring"} },
+	} {
+		tv := fullTelemetry()
+		h := map[string]any{}
+		for k, v := range history {
+			h[k] = v
+		}
+		cells := map[string]any{"enabled": true, "toolHistory": h}
+		tv["cells"] = cells
+		change(h, cells)
+		if _, _, err := renderChart(t, telemetryValues(tv)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

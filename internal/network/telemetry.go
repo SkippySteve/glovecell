@@ -12,6 +12,9 @@ import (
 const (
 	TelemetryIntakePort  = 4318
 	TelemetryMetricsPort = 9464
+	// TelemetryHistoryPort serves the cell's tool history to the HistoryPuller
+	// only, so the metrics scraper never reads commands.
+	TelemetryHistoryPort = 9466
 )
 
 // Scraper is the cluster collector allowed to read each cell's GET /metrics.
@@ -35,6 +38,17 @@ func (s *Scraper) Validate() error {
 	}
 	return nil
 }
+
+// ToolHistory returns the provider's tool history puller, or nil when tool
+// history is off. It is only ever set together with cell telemetry.
+func ToolHistory(p Provider) *Scraper {
+	if t, ok := p.(interface{ HistoryPuller() *Scraper }); ok {
+		return t.HistoryPuller()
+	}
+	return nil
+}
+
+func (c Cilium) HistoryPuller() *Scraper { return c.History }
 
 // CellTelemetry returns the provider's scraper, or nil when cell telemetry is off.
 func CellTelemetry(p Provider) *Scraper {
@@ -100,7 +114,7 @@ func telemetryOnly(raw any) bool {
 			return false
 		}
 		n := fmt.Sprint(m["port"])
-		if n != fmt.Sprint(TelemetryIntakePort) && n != fmt.Sprint(TelemetryMetricsPort) {
+		if n != fmt.Sprint(TelemetryIntakePort) && n != fmt.Sprint(TelemetryMetricsPort) && n != fmt.Sprint(TelemetryHistoryPort) {
 			return false
 		}
 	}

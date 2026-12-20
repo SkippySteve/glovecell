@@ -3,6 +3,7 @@
   "components": [
     {"command": "controller", "class": "chart", "template": "deployment.yaml"},
     {"command": "forge-agent", "class": "chart", "template": "forge-agent.yaml", "note": "own pod, namespace and ServiceAccount holding the Forgejo admin token; off by default"},
+    {"command": "tool-history-puller", "class": "chart", "template": "tool-history.yaml", "note": "own pod and ServiceAccount (lists EndpointSlices only); reads each cell's tool history and forwards it; off by default"},
 
     {"command": "proxy", "class": "controller-pod", "note": "project egress proxy pod created by the controller"},
     {"command": "proxy-ready", "class": "controller-pod", "note": "proxy readiness probe"},
