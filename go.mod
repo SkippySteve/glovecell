@@ -1,6 +1,6 @@
 module git.cluster.aimingupward.com/steve/agent-project-controller
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/coder/acp-go-sdk v0.13.5
