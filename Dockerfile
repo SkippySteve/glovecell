@@ -173,7 +173,8 @@ COPY --from=gh-build /gh /gh
 FROM ${GO_IMAGE} AS toolchain
 FROM ${WORKSPACE_IMAGE} AS workspace
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client build-essential python3 nodejs npm curl jq ripgrep bash \
-    && apt-get install -y --only-upgrade zlib1g libcares2 linux-libc-dev \
+    && apt-get install -y --only-upgrade zlib1g libcares2 linux-libc-dev login.defs passwd \
+    && for p in login.defs passwd; do dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$p")" ge 1:4.17.5-0+deb13u1 || exit 1; done \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 agent
 COPY --from=toolchain /usr/local/go /usr/local/go
@@ -281,9 +282,12 @@ COPY --from=cloudflared-build /cloudflared /cloudflared
 FROM ${WORKSPACE_IMAGE} AS t3-controller
 # glibc: CVE-2026-136270 (HIGH), fixed in 2.41-12+deb13u6. The workspace stage
 # gets it through build-essential; this stage installs nothing that pulls it.
+# login.defs and passwd: CVE-2026-150246 (HIGH), fixed in 1:4.17.5-0+deb13u1;
+# the guard fails the build if the mirror still serves the older package.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
-    && apt-get install -y --only-upgrade zlib1g libzstd1 libc6 libc-bin \
+    && apt-get install -y --only-upgrade zlib1g libzstd1 libc6 libc-bin login.defs passwd \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6 \
+    && for p in login.defs passwd; do dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$p")" ge 1:4.17.5-0+deb13u1 || exit 1; done \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 agent
 COPY --from=build /agent-project-controller /usr/local/bin/agent-project-controller
