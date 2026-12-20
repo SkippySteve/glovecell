@@ -41,3 +41,49 @@ misconfigurations:
       - config/deploy/rbac.yaml
     statement: controller manages per-project Services and NetworkPolicies
     expired_at: 2027-04-28
+
+# Vendored Agent Orchestrator daemon (ao-workspace image, /opt/ao). The upstream
+# release ships a Go binary built with Go 1.27.4 that links golang.org/x/net
+# v0.62.0 and go-chi v5.1.0; we cannot rebuild it. Each entry names the one
+# binary and expires 30 days after it was added (reviewed 2026-12-20), so
+# the gate fails again on 2027-01-19 unless an upstream release rebuilt with
+# Go >= 1.27.5 has replaced it. Remove these entries when that release is
+# pinned in the Dockerfile (ao-release stage). The daemon is the workspace's own
+# helper, not an internet-facing service; the controller and the other images
+# are not covered by these entries.
+vulnerabilities:
+  - id: GHSA-rjr7-jggh-pgcp
+    paths:
+      - opt/ao/resources/daemon/ao
+    statement: vendored Agent Orchestrator release built with Go 1.27.4 (chi v5.1.0 RealIP middleware (fixed in 5.3.0)); remove when upstream ships a rebuild
+    expired_at: 2027-01-19
+  - id: CVE-2026-97044
+    paths:
+      - opt/ao/resources/daemon/ao
+    statement: vendored Agent Orchestrator release built with Go 1.27.4 (x/net v0.62.0 and Go stdlib 1.27.4); remove when upstream ships a rebuild
+    expired_at: 2027-01-19
+  - id: CVE-2026-97047
+    paths:
+      - opt/ao/resources/daemon/ao
+    statement: vendored Agent Orchestrator release built with Go 1.27.4 (x/net v0.62.0 and Go stdlib 1.27.4); remove when upstream ships a rebuild
+    expired_at: 2027-01-19
+  - id: CVE-2026-97048
+    paths:
+      - opt/ao/resources/daemon/ao
+    statement: vendored Agent Orchestrator release built with Go 1.27.4 (Go stdlib 1.27.4); remove when upstream ships a rebuild
+    expired_at: 2027-01-19
+  - id: CVE-2026-97049
+    paths:
+      - opt/ao/resources/daemon/ao
+    statement: vendored Agent Orchestrator release built with Go 1.27.4 (Go stdlib 1.27.4); remove when upstream ships a rebuild
+    expired_at: 2027-01-19
+  - id: CVE-2026-97050
+    paths:
+      - opt/ao/resources/daemon/ao
+    statement: vendored Agent Orchestrator release built with Go 1.27.4 (Go stdlib 1.27.4); remove when upstream ships a rebuild
+    expired_at: 2027-01-19
+  - id: CVE-2026-97053
+    paths:
+      - opt/ao/resources/daemon/ao
+    statement: vendored Agent Orchestrator release built with Go 1.27.4 (Go stdlib 1.27.4); remove when upstream ships a rebuild
+    expired_at: 2027-01-19
