@@ -146,7 +146,7 @@ there at the moment: see [quickstart](docs/quickstart.md).)
 
 ## Development
 
-Use Go 1.27.4 or later, Git and kubectl for manifest rendering. Run `make test vet build render`. Use the release CLI (or build it from the tag, see [quickstart](docs/quickstart.md)) rather than `go install` of this module. Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md). Optional local Kubernetes API and disposable Forgejo qualification are described in [qualification](docs/qualification.md).
+Use Go 1.27.5 or later, Git and kubectl for manifest rendering. Run `make test vet build render`. Use the release CLI (or build it from the tag, see [quickstart](docs/quickstart.md)) rather than `go install` of this module. Contribution rules are in [CONTRIBUTING.md](CONTRIBUTING.md). Optional local Kubernetes API and disposable Forgejo qualification are described in [qualification](docs/qualification.md).
 
 ## License
 
