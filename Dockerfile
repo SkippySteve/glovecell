@@ -1,6 +1,6 @@
 # Update these pinned references as part of reviewed dependency upgrades.
 ARG WORKSPACE_IMAGE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
-ARG GO_IMAGE=golang:1.27.4-alpine3.23@sha256:146e3b9c7c1e2ec3d3f5348c8a686151a75e1976e50efac9fc022ebe446a9a82
+ARG GO_IMAGE=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 ARG RUNTIME_IMAGE=alpine:3.23@sha256:ff7f0c727dd796aa36787bfcd9a64bf35a6ce72a73451b3359fde849b6703d63
 ARG NODE_IMAGE=node:24.22.2-alpine3.23@sha256:9b69af715c7f9d038150b54ccccbaeffa9064bbc93e2904c29591ca097316af1
 # Alpine packages every shipped Alpine stage must carry at least these versions
@@ -152,13 +152,14 @@ CMD ["--config", "/etc/session-hub/gateway.json"]
 # in v0.62.0), so the image gate fails on it. The source comes through the Go
 # module proxy and is verified against the checksum database (GOSUMDB), as
 # the controller's own dependencies are. Drop the `go get` and go back to the
-# release tarball with its SHA-256 once a gh release ships x/net >= v0.62.0.
+# release tarball with its SHA-256 once a gh release ships x/net >= v0.64.0
+# (CVE-2026-97044 and CVE-2026-97047 are fixed there).
 FROM ${GO_IMAGE} AS gh-build
 ARG GH_VERSION=2.103.3
 RUN for i in 1 2 3; do dir="$(go mod download -json "github.com/cli/cli/v2@v${GH_VERSION}" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$/\1/p')"; test -z "$dir" || break; test "$i" -lt 3 || exit 1; echo "Go module download failed, retry $i of 2 in 15 s" >&2; sleep 15; done \
     && test -n "$dir" && cp -R "$dir" /src && chmod -R u+w /src
 WORKDIR /src
-RUN for i in 1 2 3; do go get golang.org/x/net@v0.62.0 && go mod download && break; test "$i" -lt 3 || exit 1; echo "Go module download failed, retry $i of 2 in 15 s" >&2; sleep 15; done \
+RUN for i in 1 2 3; do go get golang.org/x/net@v0.64.0 && go mod download && break; test "$i" -lt 3 || exit 1; echo "Go module download failed, retry $i of 2 in 15 s" >&2; sleep 15; done \
     && CGO_ENABLED=0 go build -trimpath \
        -ldflags "-X github.com/cli/cli/v2/internal/build.Version=${GH_VERSION}" -o /gh ./cmd/gh \
     && /gh --version | grep -q "${GH_VERSION}"
@@ -261,7 +262,7 @@ CMD ["controller"]
 # cloudflared for T3 Connect, built from the pinned upstream tag/commit. The
 # 2026.10.7 release binary still links golang.org/x/net v0.61.0
 # (CVE-2026-78661, fixed in v0.62.0), so the image gate would fail on it.
-# Drop the `go get` once an upstream release ships x/net >= v0.62.0 and go
+# Drop the `go get` once an upstream release ships x/net >= v0.64.0 and go
 # back to the release binary with its published SHA-256.
 FROM ${GO_IMAGE} AS cloudflared-build
 ARG CLOUDFLARED_VERSION=2026.10.7
@@ -270,7 +271,7 @@ RUN apk add --no-cache git \
     && git clone --depth 1 --branch "${CLOUDFLARED_VERSION}" https://github.com/cloudflare/cloudflared /src \
     && test "$(git -C /src rev-parse HEAD)" = "${UPSTREAM_REV}"
 WORKDIR /src
-RUN for i in 1 2 3; do go get golang.org/x/net@v0.62.0 && go mod download && break; test "$i" -lt 3 || exit 1; echo "Go module download failed, retry $i of 2 in 15 s" >&2; sleep 15; done \
+RUN for i in 1 2 3; do go get golang.org/x/net@v0.64.0 && go mod download && break; test "$i" -lt 3 || exit 1; echo "Go module download failed, retry $i of 2 in 15 s" >&2; sleep 15; done \
     && CGO_ENABLED=0 GOFIPS140=off go build -trimpath \
        -ldflags "-X main.Version=${CLOUDFLARED_VERSION}" -o /cloudflared ./cmd/cloudflared
 
