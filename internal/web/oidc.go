@@ -3,8 +3,12 @@ package web
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,6 +28,30 @@ type OIDCConfig struct {
 	ApproverGroups      []string
 	ApproverGroupsClaim string
 }
+
+// A sign-in attempt has its own cookie, named after the state it carries, so
+// several attempts from one browser (two tabs, a restored tab, a prefetch)
+// can be in flight at once without overwriting each other. The attempt lasts
+// loginTTL, long enough for a password and a second factor.
+const (
+	loginCookiePrefix = "__Host-apc-login-"
+	loginTTL          = 10 * time.Minute
+	// loginRetryCookie marks one automatic restart of a failed sign-in. While
+	// it is present a second failure shows a page instead of restarting again.
+	loginRetryCookie = "__Host-apc-relogin"
+	loginRetryTTL    = 30 * time.Second
+)
+
+// loginCookieName is the cookie that binds one browser to one sign-in attempt.
+func loginCookieName(state string) string {
+	sum := sha256.Sum256([]byte(state))
+	return loginCookiePrefix + hex.EncodeToString(sum[:8])
+}
+
+func loginCookie(name, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: maxAge}
+}
+
 type transaction struct {
 	Nonce, Verifier string
 	Expires         time.Time
@@ -110,7 +138,7 @@ func (o *OIDC) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "login unavailable", 503)
 		return
 	}
-	txn := transaction{Nonce: nonce, Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(5 * time.Minute)}
+	txn := transaction{Nonce: nonce, Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(loginTTL)}
 	o.mu.Lock()
 	o.prune()
 	if len(o.transactions) >= 1024 {
@@ -120,23 +148,35 @@ func (o *OIDC) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	o.transactions[state] = txn
 	o.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "__Host-apc-login", Value: state, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 300})
+	http.SetCookie(w, loginCookie(loginCookieName(state), state, int(loginTTL.Seconds())))
 	http.Redirect(w, r, o.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(txn.Verifier)), http.StatusFound)
 }
 func (o *OIDC) Callback(w http.ResponseWriter, r *http.Request) {
-	cookie, e := r.Cookie("__Host-apc-login")
 	state := r.URL.Query().Get("state")
-	if e != nil || state == "" || !equal(cookie.Value, state) {
-		http.Error(w, "invalid login transaction", 400)
+	name := loginCookieName(state)
+	cookie, e := r.Cookie(name)
+	switch {
+	case state == "":
+		o.restartLogin(w, r, "missing_state", "")
+		return
+	case e != nil:
+		o.restartLogin(w, r, "missing_cookie", "")
+		return
+	case !equal(cookie.Value, state):
+		o.restartLogin(w, r, "state_mismatch", name)
 		return
 	}
 	o.mu.Lock()
 	txn, ok := o.transactions[state]
 	delete(o.transactions, state)
 	o.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "__Host-apc-login", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	http.SetCookie(w, loginCookie(name, "", -1))
 	if !ok || time.Now().After(txn.Expires) {
-		http.Error(w, "login transaction expired or already used", 400)
+		reason := "unknown_transaction"
+		if ok {
+			reason = "expired_transaction"
+		}
+		o.restartLogin(w, r, reason, "")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -181,7 +221,60 @@ func (o *OIDC) Callback(w http.ResponseWriter, r *http.Request) {
 	o.sessions[sid] = session{Subject: o.config.Issuer + "#" + id.Subject, Expires: expires, ApproverGroup: o.approverGroup(claims)}
 	o.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "__Host-apc-session", Value: sid, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(time.Until(expires).Seconds())})
+	http.SetCookie(w, loginCookie(loginRetryCookie, "", -1))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// restartLogin answers a callback that does not match a sign-in attempt of
+// this browser: a second tab that started another attempt, a callback URL
+// opened twice, a page restored from history, an attempt older than loginTTL,
+// or one started before a controller restart. None of these is an attack that
+// a dead-end error would help against, and none lets anyone in: no session is
+// created here. If the browser already has a session it goes to the console;
+// otherwise it gets one fresh authorization request (new state, nonce and PKCE
+// verifier), at most once per loginRetryTTL, then a page with a link.
+// clear names a stale login cookie to remove.
+func (o *OIDC) restartLogin(w http.ResponseWriter, r *http.Request, reason, clear string) {
+	logins := 0
+	for _, c := range r.Cookies() {
+		if strings.HasPrefix(c.Name, loginCookiePrefix) {
+			logins++
+		}
+	}
+	_, signedIn := o.session(r)
+	_, e := r.Cookie(loginRetryCookie)
+	retried := e == nil
+	action := "restart_login"
+	switch {
+	case signedIn:
+		action = "signed_in"
+	case retried:
+		action = "error_page"
+	}
+	// Reason codes only: no state, code or cookie values.
+	slog.InfoContext(r.Context(), "login callback rejected", "reason", reason, "action", action, "login_cookies", logins, "signed_in", signedIn, "host_is_origin", r.Host == o.originHost())
+	if clear != "" {
+		http.SetCookie(w, loginCookie(clear, "", -1))
+	}
+	switch action {
+	case "signed_in":
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	case "restart_login":
+		http.SetCookie(w, loginCookie(loginRetryCookie, "1", int(loginRetryTTL.Seconds())))
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+	default:
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in did not finish</title><link rel="stylesheet" href="/style.css"><main class="plain"><h1>Sign-in did not finish</h1><p>The sign-in attempt could not be matched to this browser. Close other console tabs and try again.</p><p><a class="button primary" href="/auth/login">Sign in again</a></p></main></html>`)
+	}
+}
+
+func (o *OIDC) originHost() string {
+	u, e := url.Parse(o.config.Origin)
+	if e != nil {
+		return ""
+	}
+	return u.Host
 }
 func (o *OIDC) allowed(subject string, claims map[string]any) bool {
 	for _, s := range o.config.AllowedSubjects {
