@@ -195,7 +195,18 @@ func TestUploadStreamsPartsIntoTheSandbox(t *testing.T) {
 		t.Fatalf("helper argv %q", box.cmds[0])
 	}
 	// Audit: request and outcome with name, size, hash and destination, never content.
+	// The outcome record is written just after the upload ends (uploads.go),
+	// so wait for it rather than reading once.
 	actions := map[string]map[string]string{}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		found := false
+		for _, a := range e.audits(t) {
+			found = found || a["action"] == "upload-finished"
+		}
+		if found || time.Now().After(deadline) {
+			break
+		}
+	}
 	for _, a := range e.audits(t) {
 		actions[a["action"]] = a
 		for _, v := range a {

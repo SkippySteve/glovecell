@@ -45,8 +45,9 @@ type WorkspaceSpec struct {
 	// AccessProfileName names the cluster-scoped AccessProfile (accessprofile_types.go).
 	AccessProfileName string `json:"accessProfileName,omitempty"`
 	// OrchestratorClassName names the OrchestratorClass whose adapter manages
-	// agent orchestrator access. Empty means none (the deployment default).
-	// Immutable once set.
+	// agent orchestrator access. Empty means the deployment default. Fixed at
+	// creation: the controller does not rebuild a worker for a client added
+	// later, and naming one would attach it to existing files and credentials.
 	OrchestratorClassName string `json:"orchestratorClassName,omitempty"`
 	// ForgeClassName names the cluster-scoped ForgeClass that hosts
 	// Repository (forgeclass_types.go). Empty keeps the controller's configured

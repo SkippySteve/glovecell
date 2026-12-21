@@ -11,8 +11,16 @@ how the phone and desktop reach it.
 | **T3** | `t3` | Stock T3 app signed into the controller's T3 account | `app.t3.codes` or desktop T3 | T3 Connect catalog + managed HTTPS ([t3-connect.md](t3-connect.md)) |
 | **Agent Orchestrator** | `ao` | AO app, paired once per cell with a one-time code from the console | AO desktop, **Remote hosts** (same code flow) | No hub or account: each cell's daemon at `https://<workspace>.<domain>` on the LAN/VPN ([agent-orchestrator.md](agent-orchestrator.md)) |
 
-Set `spec.orchestratorClassName` when you create the workspace (immutable once
-set). Prefer an explicit class over the empty default.
+Pick the client when you create the workspace: the console's **New sandbox**
+form lists every class the controller reports `Accepted` for its current
+generation (`GET /api/v1/orchestrator-classes`) and preselects Orca when it is
+one of them; the API takes `orchestratorClassName` and refuses a class that is
+not offered. `spec.orchestratorClassName` is fixed at creation: the CRD refuses
+changing, clearing, or adding it later. The controller cannot turn a running
+cell's worker into another client's worker, and adding a client to an existing
+cell would attach a network-reachable agent server to its files and
+credentials. For another client, create a new workspace from the same
+repository. Prefer an explicit class over the empty default.
 
 ## Empty class (deployment default)
 

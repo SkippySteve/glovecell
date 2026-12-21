@@ -53,7 +53,7 @@ The same group has `AccessProfile`, `AccessGrant`, `OrchestratorClass`, `Provide
 
 Phase changes and new not-ready reasons are published as Kubernetes Events regarding the workspace (`kubectl events --for projectworkspace/<name>`). `status.audit` is deprecated and no longer appended; the durable history is `GET /api/v1/workspaces/{name}/audit`.
 
-`spec.orchestratorClassName` selects a cluster-scoped `OrchestratorClass` (T3, Orca, a custom command client). It is immutable once set; empty means the deployment default. A missing or unsupported class blocks the workspace and grants nothing. See [orchestrator classes](orchestrators.md).
+`spec.orchestratorClassName` selects a cluster-scoped `OrchestratorClass` (T3, Orca, a custom command client). It is fixed at creation (the API server refuses changing, clearing or adding it later); empty means the deployment default. `GET /api/v1/orchestrator-classes` lists the classes a new sandbox may name, and `POST /api/v1/workspaces` takes `orchestratorClassName`. A missing or unsupported class blocks the workspace and grants nothing. See [orchestrator classes](orchestrators.md).
 
 `spec.sessionHub.enabled` gives the cell a shared session hub, so several operator apps can show and drive the same agent chat ([session hub](session-hub.md)). It is fixed when the workspace is created, and needs the installation's `sessionHub.enabled`. A workspace that asks for it on an installation with the switch off gets no worker rather than a worker without the hub.
 

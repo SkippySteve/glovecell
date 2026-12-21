@@ -58,8 +58,8 @@ func startEnvtest(t *testing.T) client.Client {
 	return c
 }
 
-// spec.orchestratorClassName may be set once (at creation, or later on a
-// workspace that had none) and then never changed or cleared.
+// spec.orchestratorClassName is fixed at creation: never changed, cleared,
+// or added later to a workspace created without one.
 func TestCRDOrchestratorClassNameImmutable(t *testing.T) {
 	c := startEnvtest(t)
 	ctx := context.Background()
@@ -95,13 +95,17 @@ func TestCRDOrchestratorClassNameImmutable(t *testing.T) {
 		t.Fatal("invalid class name accepted", e)
 	}
 	_ = c.Get(ctx, client.ObjectKeyFromObject(plain), plain)
-	plain.Spec.OrchestratorClassName = "t3"
-	if e := c.Update(ctx, plain); e != nil {
-		t.Fatal("setting a class on a workspace without one rejected", e)
+	for _, class := range []string{"t3", "orca"} {
+		_ = c.Get(ctx, client.ObjectKeyFromObject(plain), plain)
+		plain.Spec.OrchestratorClassName = class
+		if e := c.Update(ctx, plain); !apierrors.IsInvalid(e) {
+			t.Fatalf("class %s added after creation accepted: %v", class, e)
+		}
 	}
-	plain.Spec.OrchestratorClassName = "orca"
-	if e := c.Update(ctx, plain); !apierrors.IsInvalid(e) {
-		t.Fatal("class change after it was set accepted", e)
+	_ = c.Get(ctx, client.ObjectKeyFromObject(plain), plain)
+	plain.Spec.DesiredState = "Paused"
+	if e := c.Update(ctx, plain); e != nil || plain.Spec.OrchestratorClassName != "" {
+		t.Fatal("unrelated update without a class rejected", e)
 	}
 }
 

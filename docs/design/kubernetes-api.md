@@ -40,7 +40,7 @@ Field sketches, not final schemas.
 | Exact approvals | Rows in PostgreSQL, not custom resources (D13 item 2) | Database |
 | Pending decisions | Access requests are rows in PostgreSQL, created by the cell proxy only when a human must decide. The controller API checks the approver's OIDC group on every decision and records it (D13 item 2). | Database plus API authorisation |
 | LAN floor | Deployment allowlist and denylist as policy parameters. The controller generates `NetworkPolicy`, plus Cilium policy where present, for L3/L4. The per-cell proxy stays the only L7 engine (D3). | NetworkPolicy |
-| Orchestrator | Cluster-scoped `OrchestratorClass` (`controllerName`, `parameters`). The cell sets `orchestratorClassName`, immutable once set; empty means none. Adapters implement Ensure/Suspend/Remove. | GatewayClass |
+| Orchestrator | Cluster-scoped `OrchestratorClass` (`controllerName`, `parameters`). The cell sets `orchestratorClassName`, fixed at creation; empty means none. Adapters implement Ensure/Suspend/Remove. | GatewayClass |
 | Credentials | Cluster-scoped `ProviderClass` (`driver`, `provider`, lease bounds). Secrets never reach the pod. | StorageClass |
 | Forge | Cluster-scoped `ForgeClass` (`driver`: forgejo now; github and gitlab later) | StorageClass |
 | Agent kit | `Kit` as in glovecell.md section 8, with OCI image volumes as a later source | OCI artifacts |
