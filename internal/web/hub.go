@@ -24,7 +24,8 @@ func (s *Server) requireHubOIDC(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	actor, _ := r.Context().Value(actorKey{}).(string)
-	if s.OIDC == nil || actor == "" {
+	method, _ := r.Context().Value(authKey{}).(string)
+	if s.OIDC == nil || actor == "" || method != "oidc" {
 		http.Error(w, "hub pairing requires an OIDC operator session", http.StatusForbidden)
 		return false
 	}
