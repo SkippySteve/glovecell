@@ -45,6 +45,11 @@ it('keeps every console policy free of unsafe-inline and unsafe-eval', () => {
   }
 });
 
+it('lets the console show data: images (the Hub pairing QR) and nothing wider', () => {
+  const policy = policies().find(p => p.file === 'server.go');
+  expect(policy?.expr).toMatch(/img-src 'self' data:;/);
+});
+
 it('lets UI SDK add its rules as constructed style sheets, in the source and the built page', () => {
   for (const page of [join(__dirname, '../../index.html'), join(WEB, 'dist/index.html')]) {
     const html = readFileSync(page, 'utf8');

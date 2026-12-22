@@ -282,7 +282,9 @@ func (s *Server) Handler() (http.Handler, error) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' "+openUISpinnerStyle+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		// img-src data: lets the Hub page show the pairing QR, a PNG data URL
+		// (hubadmin.ValidateOffer accepts nothing else).
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' "+openUISpinnerStyle+"; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if s.OIDC != nil && r.Method == "GET" {
 			if r.URL.Path == "/auth/signed-out" {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
