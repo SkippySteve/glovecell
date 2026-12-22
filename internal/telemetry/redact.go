@@ -15,7 +15,7 @@ const Redacted = "[REDACTED]"
 // sensitiveKey matches attribute names whose values are credentials, whatever
 // their content. Public key fingerprints ("masterKey") and counts
 // ("lease_seconds") are not matched.
-var sensitiveKey = regexp.MustCompile(`(?i)(password|passwd|passphrase|(^|[_.-])pass$|secret|token|authori[sz]ation|cookie|api[_-]?key|private[_-]?key|access[_-]?key|signing[_-]?key|credential|session[_-]?id|refresh|bearer|dsn|connection[_-]?(string|uri|url))`)
+var sensitiveKey = regexp.MustCompile(`(?i)(password|passwd|passphrase|(^|[_.-])pass$|secret|token|authori[sz]ation|cookie|api[_-]?key|private[_-]?key|access[_-]?key|signing[_-]?key|credential|session[_-]?id|(^|[_.-])session$|refresh|bearer|dsn|connection[_-]?(string|uri|url)|pair(ing)?[_-]?(code|link|url|offer)|(^|[_.-])offer$|(^|[_.-])otp$|code[_-]?verifier)`)
 
 type rule struct {
 	pattern *regexp.Regexp
@@ -30,11 +30,17 @@ var valueRules = []rule{
 	{regexp.MustCompile(`(?i)((?:proxy-)?authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|digest|token|negotiate)\s+)?[^\s"',;]+`), "${1}" + Redacted},
 	{regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`), "${1} " + Redacted},
 	{regexp.MustCompile(`(?i)\b((?:set-)?cookie["']?\s*[:=]\s*).*`), "${1}" + Redacted},
+	// Pairing offers are bearer credentials: orca://pair?code=..., orca://pair#...,
+	// or any pairing URL a CLI echoes into an error.
+	{regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://pair[^\s"'<>)\]}]*`), "[REDACTED_PAIRING_LINK]"},
+	{regexp.MustCompile(`(?i)(pair(?:ing)?[ _-]?(?:code|token|link|offer|url)["']?\s*[:=]\s*["']?)[^\s"',;&]+`), "${1}" + Redacted},
 	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*`), "[REDACTED_JWT]"},
 	{regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|tskey-[A-Za-z0-9-]{10,}|hv[sbr]\.[A-Za-z0-9_-]{20,}|syt_[A-Za-z0-9_-]{20,}|mct_[A-Za-z0-9_-]{20,}|AGE-SECRET-KEY-1[A-Z0-9]{50,})\b`), "[REDACTED_TOKEN]"},
 	{regexp.MustCompile(`(?i)(--?[a-z0-9-]*(?:password|passwd|secret|token|api-key|apikey|access-key|client-secret)[ =])[^\s"']+`), "${1}" + Redacted},
 	{regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|session[_-]?id|sessionid)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&})\]]+)`), "${1}\"" + Redacted + "\""},
-	{regexp.MustCompile(`(?i)([?&](?:code|state|sig|signature|token|access_token|refresh_token|key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential)=)[^&\s"'#]+`), "${1}" + Redacted},
+	// Cookie-style pairs such as __Host-session=<value> in free text.
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_.-]*session=)[^\s,;&})\]]+`), "${1}" + Redacted},
+	{regexp.MustCompile(`(?i)([?&#;](?:code|state|sig|signature|token|access_token|refresh_token|key|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential)=)[^&\s"'#]+`), "${1}" + Redacted},
 	{regexp.MustCompile(`[A-Za-z0-9+/_-]{120,}={0,2}`), "[REDACTED_BLOB]"},
 }
 
