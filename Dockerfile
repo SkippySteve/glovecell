@@ -215,6 +215,13 @@ RUN curl --http1.1 --retry 3 -fsSL https://codeberg.org/forgejo-contrib/forgejo-
     && mkdir /opt/fj && tar xzf /tmp/fj.tar.gz -C /opt/fj \
     && rm /tmp/fj.tar.gz
 COPY scripts/apc-fj.py /usr/local/bin/fj
+# Stock kubectl for the opt-in per-cell cluster read (docs/cluster-read.md):
+# the pinned upstream release, verified against its SHA-256. It does nothing
+# without the kubeconfig the controller mounts into a listed cell.
+RUN curl -fsSL https://dl.k8s.io/release/v1.36.6/bin/linux/amd64/kubectl -o /tmp/kubectl \
+    && echo '29818b6729dc9262b692307470d0558d027725e738be5dd47c760261868a2634  /tmp/kubectl' | sha256sum -c - \
+    && mkdir /opt/kubectl && mv /tmp/kubectl /opt/kubectl/kubectl && chmod 0755 /opt/kubectl/kubectl \
+    && ln -s /opt/kubectl/kubectl /usr/local/bin/kubectl
 # Official GitHub CLI for brokered GitHub projects. It runs with a placeholder GH_TOKEN
 # that the project proxy replaces (docs/design/github-brokering.md).
 COPY --from=gh --chmod=0755 /gh /usr/local/bin/gh

@@ -87,3 +87,87 @@ vulnerabilities:
       - opt/ao/resources/daemon/ao
     statement: vendored Agent Orchestrator release built with Go 1.27.4 (Go stdlib 1.27.4); remove when upstream ships a rebuild
     expired_at: 2027-01-19
+
+  # kubectl v1.36.6 for the opt-in per-cell cluster read (docs/cluster-read.md),
+  # as released by Kubernetes: built with go1.26.10, golang.org/x/net 0.56.0 and
+  # x/text 0.39.0. The cell uses it only against the cluster API server with a
+  # read-only, one-hour token; it serves nothing and parses no fetched HTML.
+  # Review by 2027-01-14 (look for a kubectl release built with Go >= 1.26.12,
+  # x/net >= 0.64.0 and x/text >= 0.41.0), then move the pin in the Dockerfile.
+  - id: CVE-2026-97044
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.10"
+    statement: "Go stdlib 1.26.10 (fixed in 1.26.12 and 1.27.5; net/http denial of service) inside the upstream kubectl v1.36.6 binary; wait for a kubectl release built with Go 1.26.12 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-97047
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.10"
+    statement: "Go stdlib 1.26.10 (fixed in 1.26.12 and 1.27.5; net/http) inside the upstream kubectl v1.36.6 binary; wait for a kubectl release built with Go 1.26.12 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-97048
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.10"
+    statement: "Go stdlib 1.26.10 (fixed in 1.26.12 and 1.27.5; net/http) inside the upstream kubectl v1.36.6 binary; wait for a kubectl release built with Go 1.26.12 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-97049
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.10"
+    statement: "Go stdlib 1.26.10 (fixed in 1.26.12 and 1.27.5; net/http) inside the upstream kubectl v1.36.6 binary; wait for a kubectl release built with Go 1.26.12 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-97053
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/stdlib@v1.26.10"
+    statement: "Go stdlib 1.26.10 (fixed in 1.26.12 and 1.27.5; net/http) inside the upstream kubectl v1.36.6 binary; wait for a kubectl release built with Go 1.26.12 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-39821
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/golang.org/x/net@v0.56.0"
+    statement: "golang.org/x/net 0.56.0 (fixed in 0.57.0; idna) inside the upstream kubectl v1.36.6 binary; wait for a kubectl 1.36 release with x/net 0.64.0 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-78661
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/golang.org/x/net@v0.56.0"
+    statement: "golang.org/x/net 0.56.0 (fixed in 0.62.0; html parser DoS) inside the upstream kubectl v1.36.6 binary; wait for a kubectl 1.36 release with x/net 0.64.0 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-78669
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/golang.org/x/net@v0.56.0"
+    statement: "golang.org/x/net 0.56.0 (fixed in 0.60.0; http2) inside the upstream kubectl v1.36.6 binary; wait for a kubectl 1.36 release with x/net 0.64.0 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-97044
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/golang.org/x/net@v0.56.0"
+    statement: "golang.org/x/net 0.56.0 (fixed in 0.64.0; net/http denial of service) inside the upstream kubectl v1.36.6 binary; wait for a kubectl 1.36 release with x/net 0.64.0 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-97047
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/golang.org/x/net@v0.56.0"
+    statement: "golang.org/x/net 0.56.0 (fixed in 0.64.0; net/http) inside the upstream kubectl v1.36.6 binary; wait for a kubectl 1.36 release with x/net 0.64.0 or later"
+    expired_at: 2027-01-19
+  - id: CVE-2026-56851
+    paths:
+      - "opt/kubectl/kubectl"
+    purls:
+      - "pkg:golang/golang.org/x/text@v0.39.0"
+    statement: "golang.org/x/text 0.39.0 (fixed in 0.41.0) inside the upstream kubectl v1.36.6 binary; wait for a kubectl release with x/text 0.41.0 or later"
+    expired_at: 2027-01-19

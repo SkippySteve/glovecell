@@ -1,0 +1,51 @@
+{{- /*
+Limits what the controller may do with ClusterRoleBindings when the opt-in cell
+cluster read is on (docs/cluster-read.md). The controller holds create and
+delete on ClusterRoleBindings only for this feature; this policy makes sure it
+can never bind anything but the read-only role, nor to anything but a
+cluster-read ServiceAccount in a project namespace (apc-*). Requests from
+anyone else are not affected. The controller repeats the check.
+*/ -}}
+{{- if include "apc.clusterRead" . }}
+{{- $prefix := include "apc.policyPrefix" . }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $prefix }}-cluster-read-binding
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [clusterrolebindings]
+  matchConditions:
+    - name: controller-only
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:controller'"
+  variables:
+    - name: target
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: "request.operation != 'UPDATE'"
+      message: The controller creates and deletes cluster read bindings; it never edits one.
+      reason: Forbidden
+    - expression: "variables.target.roleRef.kind == 'ClusterRole' && variables.target.roleRef.name == '{{ include "apc.clusterReadRole" . }}'"
+      message: The controller may only bind or unbind the read-only cluster read ClusterRole.
+      reason: Forbidden
+    - expression: >-
+        has(variables.target.subjects) && size(variables.target.subjects) == 1 &&
+        variables.target.subjects[0].kind == 'ServiceAccount' &&
+        variables.target.subjects[0].name == 'cluster-read' &&
+        variables.target.subjects[0].namespace.startsWith('apc-')
+      message: A cluster read binding names exactly one cluster-read ServiceAccount in a project namespace.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $prefix }}-cluster-read-binding
+spec:
+  policyName: {{ $prefix }}-cluster-read-binding
+  validationActions: [Deny]
+{{- end }}

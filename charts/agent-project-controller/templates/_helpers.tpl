@@ -202,3 +202,14 @@ podSelector:
 app.kubernetes.io/name: glovecell-tool-history-puller
 app.kubernetes.io/component: tool-history-puller
 {{- end -}}
+
+{{/* ClusterRole bound (by ClusterRoleBinding, per listed cell) to a cell's
+cluster-read ServiceAccount: read-only, no Secrets, no log read, no exec. */}}
+{{- define "apc.clusterReadRole" -}}
+{{- printf "%s-%s" .Release.Namespace .Release.Name | trunc 51 | trimSuffix "-" }}-cluster-read
+{{- end -}}
+
+{{/* True when the opt-in per-cell cluster read is switched on. */}}
+{{- define "apc.clusterRead" -}}
+{{- if .Values.clusterRead.enabled }}true{{ end }}
+{{- end -}}

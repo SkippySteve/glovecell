@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -337,6 +338,16 @@ func telemetryEnvState(spec map[string]any) string {
 			value, ok := m["value"].(string)
 			if _, dup := found[name]; dup || !ok || m["valueFrom"] != nil {
 				return "other"
+			}
+			if name == "NO_PROXY" || name == "no_proxy" {
+				// Cluster read appends its own hosts after telemetry's "proxy"
+				// (cluster_read.go); a list that does not start with it is
+				// not a telemetry setting.
+				first, _, _ := strings.Cut(value, ",")
+				if first != "proxy" {
+					continue
+				}
+				value = first
 			}
 			found[name] = value
 		}
