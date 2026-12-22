@@ -1,6 +1,8 @@
 import {useEffect, useState} from 'react';
 import {failure, type OrcaPairingOffer, type Project} from './api';
 import {useData} from './data';
+import {projectHref} from './router';
+import {projectState} from './state';
 import {Button, Callout, Card, CardHeader, Input} from './ui';
 
 // The controller's pairing handler refuses any other OrchestratorClass.
@@ -64,4 +66,27 @@ export function DesktopOrcaPairing({p}: {p: Project}) {
       <p className="muted">In Orca on your computer: Add server, paste this link. It works once{expires ? ' and expires at ' + expires : ' and expires when used or when the sandbox restarts'}.</p>
     </div> : null}
   </Card>;
+}
+
+// Lists the Orca sandboxes that can pair a desktop, each linking to its own page,
+// where the pairing card above mints the offer. Holds no offer itself.
+export function DesktopPairingCells() {
+  const {session, projects} = useData();
+  if (!session.orcaSpokePairing) return null;
+  const cells = projects.filter(p => p.spec.orchestratorClassName === orcaClass && p.spec.desiredState !== 'Removed');
+  return (
+    <Card>
+      <CardHeader title="Pair a desktop" subtitle="Desktop Orca pairs with one Orca sandbox at a time. Open a sandbox and use Pair desktop Orca below Connect." />
+      {!cells.length ? <p className="subtle">No Orca sandboxes. Create one with the Orca orchestrator to pair a desktop.</p> : (
+        <ul className="stack" data-testid="desktop-pairing-cells">
+          {cells.map(p => (
+            <li key={p.metadata.name} className="row">
+              <a href={projectHref(p.metadata.name)}>{p.metadata.name}</a>
+              <span className="subtle">{p.status?.phase === 'Ready' ? 'Ready to pair' : projectState(p).label + ', pairing opens once Ready'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
 }

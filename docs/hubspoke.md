@@ -4,11 +4,13 @@ Agents run inside locked-down **spokes** (project sandboxes). **Phones** pair
 once with a **hub** that enrolls each Ready spoke automatically. New spokes
 appear on an already-paired phone without another scan.
 
-**Desktops** do not use this path for day-to-day work. They use the control-host
-registrar (`register --watch` in [clients.md](clients.md)): FUSE mounts and
-Orca/T3/Herdr project registration on Local. Hubspoke public dial and the
-console mint API are for phone (and hub enrollment), not for opening a cell in
-the desktop app's Host picker.
+**Desktops** pair with each Orca spoke directly, one spoke at a time: open the
+sandbox in the console and use **Pair desktop Orca** (below **Connect**), then
+open the one-time link in the desktop Orca app. The **Hub** page lists the Orca
+sandboxes that can pair, each linking to its page. A desktop Orca is a peer of
+the hub, not a client of it, so it does not see the hub's spokes; a new spoke
+needs its own desktop pairing. The control-host registrar
+([clients.md](clients.md)) is being retired and is not the desktop path.
 
 Operator pairing belongs in the console (**Hub** page), not kubectl: design in
 [hub-console-pairing](design/hub-console-pairing.md), tracked as
@@ -50,7 +52,8 @@ interfaces when their enrollment paths are verified.
   The binding stays until the project namespace is deleted; turning the
   setting off later does not remove existing bindings.
 - Prefer the hub for phones over asking each device to pair every spoke.
-  Desktops keep using the FUSE registrar ([clients.md](clients.md)).
+  Desktops pair per spoke; anyone holding a desktop pairing link can drive that
+  spoke's Orca sessions until it expires.
 
 ## Public spoke dial (hub and phone)
 
@@ -61,11 +64,11 @@ listener) separately from `PUBLIC_ORIGIN` and from the hub's own
 `hubspoke.hub.publicAddress`. The controller then creates an HTTPRoute and a
 CiliumNetworkPolicy that lets Traefik (and the hub) reach worker port 6768.
 
-Console Hub page / `POST /api/v1/workspaces/{name}/orca-pairing` (OIDC only)
-mints a one-time `orca://pair…` offer for **phone** pairing when present in
-worker logs. Never logged or stored. Do not document this as the desktop
-"open project" workflow. `GET /api/v1/session` reports `orcaSpokePairing: true`
-when configured.
+`POST /api/v1/workspaces/{name}/orca-pairing` (OIDC only) mints a one-time
+`orca://pair…` offer for that spoke when present in worker logs. The sandbox
+page's **Pair desktop Orca** card calls it; phones use the hub's own offer from
+the **Hub** page instead. Never logged or stored. `GET /api/v1/session` reports
+`orcaSpokePairing: true` when configured, which shows the desktop cards.
 
 ## Enable (inert until both flags are set)
 
@@ -75,7 +78,7 @@ Controller:
 HUBSPOKE_ORCA_ENABLED: "true"
 ORCA_RUNTIME_IMAGE: registry.example.com/orca-runtime@sha256:…
 HUBSPOKE_ORCHESTRATOR_CLASS: orca   # optional; default orca
-HUBSPOKE_SPOKE_DOMAIN: orca.cluster.example          # desktop dial suffix
+HUBSPOKE_SPOKE_DOMAIN: orca.cluster.example          # spoke dial suffix (hub and desktops)
 # Your Gateway listener for the spoke hostnames. No defaults: all three are
 # required when HUBSPOKE_SPOKE_DOMAIN is set.
 HUBSPOKE_SPOKE_GATEWAY_NAME: my-gateway
