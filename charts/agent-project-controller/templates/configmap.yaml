@@ -131,7 +131,7 @@
 {{- end }}
 {{- /* The read role covers every resource of each listed group, so a group
 that is empty, a wildcard or known to hold secret material is refused. */ -}}
-{{- $secretGroups := list "external-secrets.io" "generators.external-secrets.io" "secrets.hashicorp.com" "secrets-store.csi.x-k8s.io" "bitnami.com" "isindir.github.com" "cert-manager.io" "acme.cert-manager.io" "authentication.k8s.io" "authorization.k8s.io" "certificates.k8s.io" "admissionregistration.k8s.io" "vault.banzaicloud.com" "kubernetes-client.io" }
+{{- $secretGroups := list "external-secrets.io" "generators.external-secrets.io" "secrets.hashicorp.com" "secrets-store.csi.x-k8s.io" "bitnami.com" "isindir.github.com" "cert-manager.io" "acme.cert-manager.io" "authentication.k8s.io" "authorization.k8s.io" "certificates.k8s.io" "admissionregistration.k8s.io" "vault.banzaicloud.com" "kubernetes-client.io" }}
 {{- range (concat $cr.apiGroups $cr.extraApiGroups) }}
 {{- $g := toString . }}
 {{- if or (eq $g "") (contains "*" $g) (has $g $secretGroups) }}
