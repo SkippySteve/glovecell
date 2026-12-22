@@ -31,6 +31,13 @@ func TestRedactStringRemovesCredentials(t *testing.T) {
 		"-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA" + password + "\n-----END OPENSSH PRIVATE KEY-----",
 		"blob " + strings.Repeat("QUJD", 40),
 		"Cookie: session=" + password,
+		"offer orca://pair?code=" + password + " ready",
+		"orca ready: {\"pairing\":{\"url\":\"orca://pair#" + password + "\"}}",
+		"pairing code: " + password,
+		"pairing_url=" + password,
+		"https://relay.example/cb#code=" + password,
+		"set-cookie: __Host-session=" + password + "; Secure",
+		"session_id=" + password,
 	} {
 		got := RedactString(input)
 		for _, secret := range []string{githubToken, jwt, password, strings.Repeat("QUJD", 40), strings.Repeat("x", 40)} {
@@ -94,5 +101,23 @@ func TestParseLevel(t *testing.T) {
 		if got := ParseLevel(name); got != want {
 			t.Errorf("ParseLevel(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestLoggerRedactsPairingAndSessionAttributes(t *testing.T) {
+	var out bytes.Buffer
+	log := NewLogger(&out, slog.LevelInfo)
+	log.Info("offer minted",
+		"pairing_url", "orca://pair?code="+password,
+		"pairingCode", password,
+		"offer", password,
+		"session", password,
+		"session_id", password,
+		"cookie", "__Host-session="+password,
+		"code_verifier", password,
+		"error", errors.New("orca environment add: orca://pair#"+password+" refused"),
+	)
+	if strings.Contains(out.String(), password) {
+		t.Fatalf("credential in log line: %s", out.String())
 	}
 }
