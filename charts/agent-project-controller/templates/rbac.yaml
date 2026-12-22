@@ -121,6 +121,12 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterrolebindings]
     verbs: [get, list, watch, create, delete]
+  # Fail closed: the controller reads (only) its own guard before it grants
+  # and grants nothing while the policy or its Deny binding is missing.
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [{{ include "apc.clusterReadPolicy" . }}]
+    verbs: [get]
 {{- end }}
 {{- if .Values.gloveHub.enabled }}
   # glove-hub's worker lookup and exec, bound per Herdr cell to the hub's

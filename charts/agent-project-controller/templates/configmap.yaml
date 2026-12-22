@@ -120,6 +120,37 @@
 {{- if not .Values.admissionPolicies.enabled }}
 {{- fail "clusterRead.enabled requires admissionPolicies.enabled, which limits the controller's ClusterRoleBinding writes" }}
 {{- end }}
+{{- $cr := .Values.clusterRead }}
+{{- if gt (len $cr.cells) 16 }}
+{{- fail "clusterRead.cells lists more than 16 cells" }}
+{{- end }}
+{{- range $cr.cells }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString .)) }}
+{{- fail (printf "clusterRead.cells entry %q must be <namespace>/<name> (a bare name is not unique across namespaces)" (toString .)) }}
+{{- end }}
+{{- end }}
+{{- /* The read role covers every resource of each listed group, so a group
+that is empty, a wildcard or known to hold secret material is refused. */ -}}
+{{- $secretGroups := list "external-secrets.io" "generators.external-secrets.io" "secrets.hashicorp.com" "secrets-store.csi.x-k8s.io" "bitnami.com" "isindir.github.com" "cert-manager.io" "acme.cert-manager.io" "authentication.k8s.io" "authorization.k8s.io" "certificates.k8s.io" "admissionregistration.k8s.io" "vault.banzaicloud.com" "kubernetes-client.io" }
+{{- range (concat $cr.apiGroups $cr.extraApiGroups) }}
+{{- $g := toString . }}
+{{- if or (eq $g "") (contains "*" $g) (has $g $secretGroups) }}
+{{- fail (printf "clusterRead.apiGroups/extraApiGroups entry %q is refused: the read role covers every resource of a listed group, and this one is the core group, a wildcard or a group that can hold secret material" $g) }}
+{{- end }}
+{{- end }}
+{{- if $cr.grafanaMCP.url }}
+{{- if not (and $cr.grafanaMCP.namespace $cr.grafanaMCP.podLabels (gt ($cr.grafanaMCP.port | int) 0)) }}
+{{- fail "clusterRead.grafanaMCP.url needs namespace, podLabels and a port" }}
+{{- end }}
+{{- end }}
+{{- if not (hasPrefix "https://" $cr.target.server) }}
+{{- fail "clusterRead.target.server must be an https:// URL" }}
+{{- end }}
+{{- if not (and (gt ($cr.target.apiServerPort | int) 0) (lt ($cr.target.apiServerPort | int) 65536)) }}
+{{- fail "clusterRead.target.apiServerPort must be a port number" }}
+{{- end }}
+{{- else if .Values.clusterRead.cells }}
+{{- fail "clusterRead.cells is still listed while clusterRead.enabled is false: empty the list first, let the controller revoke each cell, then switch it off" }}
 {{- end }}
 {{- if not (or (eq $provider "cilium") (eq $provider "network-policy")) }}
 {{- fail "NETWORK_PROVIDER must be cilium or network-policy" }}
@@ -218,7 +249,7 @@ data:
 {{- $cr := .Values.clusterRead }}
 {{- $target := dict "server" $cr.target.server "apiServerPort" ($cr.target.apiServerPort | int) }}
 {{- if $cr.target.apiServerCIDRs }}{{ $_ := set $target "apiServerCIDRs" $cr.target.apiServerCIDRs }}{{ end }}
-{{- $conf := dict "cells" $cr.cells "clusterRole" (include "apc.clusterReadRole" .) "target" $target }}
+{{- $conf := dict "cells" $cr.cells "clusterRole" (include "apc.clusterReadRole" .) "admissionPolicy" (include "apc.clusterReadPolicy" .) "target" $target }}
 {{- if $cr.grafanaMCP.url }}
 {{- $_ := set $target "mcp" (dict "url" $cr.grafanaMCP.url "namespace" $cr.grafanaMCP.namespace "selector" $cr.grafanaMCP.podLabels "port" ($cr.grafanaMCP.port | int)) }}
 {{- if $cr.grafanaMCP.tokenSecret }}{{ $_ := set $conf "mcpTokenSecret" $cr.grafanaMCP.tokenSecret }}{{ end }}

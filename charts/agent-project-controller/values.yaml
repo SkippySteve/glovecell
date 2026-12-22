@@ -160,7 +160,9 @@ telemetry:
 # or unlisted after it exists is revoked at once and must be recreated.
 clusterRead:
   enabled: false
-  # ProjectWorkspace names (at most 16), each created after it is listed.
+  # ProjectWorkspaces (at most 16), each written <namespace>/<name> (a bare
+  # name is refused: names are only unique within a namespace), each created
+  # after it is listed.
   cells: []
   target:
     # What the cell's kubeconfig points at; must be a full DNS name.
@@ -194,6 +196,8 @@ clusterRead:
     - gateway.networking.k8s.io
     - cilium.io
     - projects.agentwork.dev
+  # Refused at render: "", "*" and groups that can hold secret material (for
+  # example external-secrets.io, cert-manager.io, bitnami.com).
   extraApiGroups: []
 # The default AccessProfiles (locked, ask, standard, open, custom; docs/access-levels.md).
 # locked is the cluster default for new cells. Set false to manage profiles yourself.

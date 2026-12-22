@@ -809,6 +809,11 @@ func run(ctx context.Context) error {
 	if e = reconciler.Setup(manager); e != nil {
 		return e
 	}
+	if reconciler.Config.ClusterRead != nil {
+		if e = manager.Add(controller.ClusterReadSweeper{Reconciler: reconciler}); e != nil {
+			return e
+		}
+	}
 	if e = (&orchestrator.ClassReconciler{Client: direct, Registry: reconciler.Orchestrators}).Setup(manager); e != nil {
 		return e
 	}

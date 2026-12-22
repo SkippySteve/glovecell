@@ -14,15 +14,21 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const testClusterReadRole = "control-apc-cluster-read"
+const (
+	testClusterReadRole   = "control-apc-cluster-read"
+	testClusterReadPolicy = "control-cluster-read-binding"
+)
 
 func testClusterRead(cells ...string) *ClusterReadConfig {
 	return &ClusterReadConfig{
-		Cells:       cells,
-		ClusterRole: testClusterReadRole,
+		Cells:           cells,
+		ClusterRole:     testClusterReadRole,
+		AdmissionPolicy: testClusterReadPolicy,
 		Target: network.ClusterReadTarget{
 			Server:        "https://kubernetes.default.svc.cluster.local:443",
 			APIServerPort: 6443,
@@ -32,8 +38,26 @@ func testClusterRead(cells ...string) *ClusterReadConfig {
 	}
 }
 
+// seedClusterReadGuard installs the admission policy and its Deny binding the
+// controller insists on before it grants anything.
+func seedClusterReadGuard(t *testing.T, r *Reconciler) {
+	t.Helper()
+	pol := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"failurePolicy": "Fail"}}}
+	pol.SetGroupVersionKind(admissionPolicyGVK)
+	pol.SetName(testClusterReadPolicy)
+	bind := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"policyName": testClusterReadPolicy, "validationActions": []any{"Deny"}}}}
+	bind.SetGroupVersionKind(admissionPolicyBindingGVK)
+	bind.SetName(testClusterReadPolicy)
+	for _, o := range []client.Object{pol, bind} {
+		if err := r.Create(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func seedMCPToken(t *testing.T, r *Reconciler) {
 	t.Helper()
+	seedClusterReadGuard(t, r)
 	if err := r.Create(context.Background(), &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "mcp-token", Namespace: "control"}, Data: map[string][]byte{"token": []byte("t0k")}}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +114,7 @@ func sandboxJSON(t *testing.T, spec map[string]any) string {
 func TestClusterReadListedCellGetsExactlyTheReadRole(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
 	seedMCPToken(t, r)
 	if err := r.ensure(ctx, w); err != nil {
 		t.Fatal(err)
@@ -165,7 +189,7 @@ func TestClusterReadListedCellGetsExactlyTheReadRole(t *testing.T) {
 func TestClusterReadUnlistedCellGetsNothing(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
-	r.Config.ClusterRead = testClusterRead("some-other-cell")
+	r.Config.ClusterRead = testClusterRead("control/some-other-cell")
 	if err := r.ensure(ctx, w); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +207,7 @@ func TestClusterReadUnlistedCellGetsNothing(t *testing.T) {
 func TestClusterReadRevokedWhenCellIsUnlistedAndOnRemoval(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
 	seedMCPToken(t, r)
 	if err := r.ensure(ctx, w); err != nil {
 		t.Fatal(err)
@@ -206,8 +230,8 @@ func TestClusterReadRevokedWhenCellIsUnlistedAndOnRemoval(t *testing.T) {
 	}
 
 	// Removal revokes before it reports anything else.
-	r.Config.ClusterRead = testClusterRead("project")
-	r.Config.ClusterRead.Cells = []string{"project"}
+	r.Config.ClusterRead = testClusterRead("control/project")
+	r.Config.ClusterRead.Cells = []string{"control/project"}
 	if err := r.revokeClusterRead(ctx, w); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +250,7 @@ func TestClusterReadTurnedOnForAnExistingCellAsksForRecreate(t *testing.T) {
 	if err := r.ensure(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
 	seedMCPToken(t, r)
 	if err := r.ensure(ctx, w); !errors.Is(err, errClusterReadRecreate) {
 		t.Fatalf("want recreate error, got %v", err)
@@ -239,7 +263,7 @@ func TestClusterReadTurnedOnForAnExistingCellAsksForRecreate(t *testing.T) {
 func TestClusterReadRefusesAnUnownedBinding(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
 	seedMCPToken(t, r)
 	foreign := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: clusterReadBindingName(w)}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"}}
 	if err := r.Create(ctx, foreign); err != nil {
@@ -257,7 +281,7 @@ func TestClusterReadRefusesAnUnownedBinding(t *testing.T) {
 func TestClusterReadRepointsAStaleRole(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
 	seedMCPToken(t, r)
 	if err := r.ensure(ctx, w); err != nil {
 		t.Fatal(err)
@@ -276,11 +300,185 @@ func TestClusterReadRepointsAStaleRole(t *testing.T) {
 	}
 }
 
+// RBAC and the admission policy both forbid editing a binding, so a drifted
+// binding is deleted and created again; the update verb is never used.
+func TestClusterReadSubjectDriftIsDeleteAndRecreate(t *testing.T) {
+	ctx := context.Background()
+	r, w, _ := fixture(t)
+	r.Config.ClusterRead = testClusterRead("control/project")
+	seedMCPToken(t, r)
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := clusterReadBinding(r, w)
+	b.Subjects[0].Namespace = "elsewhere"
+	if err := r.Update(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	guard := &forbidBindingUpdate{Client: r.Client}
+	r.Client = guard
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if len(guard.updates) != 0 {
+		t.Fatalf("controller edited a binding: %v", guard.updates)
+	}
+	b, _ = clusterReadBinding(r, w)
+	if len(b.Subjects) != 1 || b.Subjects[0].Namespace != namespace(w) {
+		t.Fatalf("subjects not restored: %+v", b.Subjects)
+	}
+}
+
+// forbidBindingUpdate refuses ClusterRoleBinding updates, as the controller's
+// RBAC does, and records the attempt.
+type forbidBindingUpdate struct {
+	client.Client
+	updates []string
+}
+
+func (f *forbidBindingUpdate) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if _, ok := obj.(*rbacv1.ClusterRoleBinding); ok {
+		f.updates = append(f.updates, obj.GetName())
+		return apierrors.NewForbidden(schema.GroupResource{Resource: "clusterrolebindings"}, obj.GetName(), errors.New("update is not granted"))
+	}
+	return f.Client.Update(ctx, obj, opts...)
+}
+
+// A same-named ProjectWorkspace in another namespace is not the listed cell.
+func TestClusterReadKeyIncludesTheNamespace(t *testing.T) {
+	ctx := context.Background()
+	r, w, _ := fixture(t)
+	r.Config.ClusterRead = testClusterRead("control/project")
+	seedMCPToken(t, r)
+	if !r.usesClusterRead(w) {
+		t.Fatal("the listed cell is not recognised")
+	}
+	other := w.DeepCopy()
+	other.Namespace = "elsewhere"
+	other.UID = types.UID("aaaaaaaa-1234-1234-1234-123456789012")
+	if r.usesClusterRead(other) {
+		t.Fatal("a same-named workspace in another namespace inherits the grant")
+	}
+	// The listed cell still reconciles, and listing only the other
+	// namespace's cell takes the grant away from this one.
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	r.Config.ClusterRead = testClusterRead("elsewhere/project")
+	if r.usesClusterRead(w) {
+		t.Fatal("a bare name or another namespace matched")
+	}
+}
+
+func TestClusterReadFailsClosedWithoutTheAdmissionGuard(t *testing.T) {
+	for name, mutate := range map[string]func(*testing.T, *Reconciler){
+		"no policy and no binding": func(*testing.T, *Reconciler) {},
+		"binding only": func(t *testing.T, r *Reconciler) {
+			bind := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"policyName": testClusterReadPolicy, "validationActions": []any{"Deny"}}}}
+			bind.SetGroupVersionKind(admissionPolicyBindingGVK)
+			bind.SetName(testClusterReadPolicy)
+			if err := r.Create(context.Background(), bind); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"audit-only binding": func(t *testing.T, r *Reconciler) {
+			seedClusterReadGuard(t, r)
+			b := &unstructured.Unstructured{}
+			b.SetGroupVersionKind(admissionPolicyBindingGVK)
+			if err := r.Get(context.Background(), types.NamespacedName{Name: testClusterReadPolicy}, b); err != nil {
+				t.Fatal(err)
+			}
+			_ = unstructured.SetNestedStringSlice(b.Object, []string{"Audit"}, "spec", "validationActions")
+			if err := r.Update(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			r, w, _ := fixture(t)
+			r.Config.ClusterRead = testClusterRead("control/project")
+			if err := r.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "mcp-token", Namespace: "control"}, Data: map[string][]byte{"token": []byte("t0k")}}); err != nil {
+				t.Fatal(err)
+			}
+			mutate(t, r)
+			if err := r.ensure(ctx, w); err == nil || !strings.Contains(err.Error(), "cluster read refused") {
+				t.Fatalf("want refusal, got %v", err)
+			}
+			if _, err := clusterReadBinding(r, w); !apierrors.IsNotFound(err) {
+				t.Fatalf("binding granted without the guard: %v", err)
+			}
+		})
+	}
+}
+
+func TestClusterReadRevokeDeletesTheServiceAccount(t *testing.T) {
+	ctx := context.Background()
+	r, w, _ := fixture(t)
+	r.Config.ClusterRead = testClusterRead("control/project")
+	seedMCPToken(t, r)
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	r.Config.ClusterRead = testClusterRead()
+	if err := r.ensure(ctx, w); !errors.Is(err, errClusterReadRecreate) {
+		t.Fatalf("want recreate error, got %v", err)
+	}
+	for name, obj := range map[string]client.Object{"ServiceAccount": &corev1.ServiceAccount{}, "ConfigMap": &corev1.ConfigMap{}} {
+		key := types.NamespacedName{Namespace: namespace(w), Name: "cluster-read"}
+		if err := r.Get(ctx, key, obj); !apierrors.IsNotFound(err) {
+			t.Fatalf("%s survived revocation: %v", name, err)
+		}
+	}
+}
+
+func TestClusterReadStartupSweepDeletesOrphans(t *testing.T) {
+	ctx := context.Background()
+	r, w, _ := fixture(t)
+	r.Config.ClusterRead = testClusterRead("control/project")
+	seedMCPToken(t, r)
+	if err := r.ensure(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	orphan := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "apc-gone-cluster-read", Labels: map[string]string{api.OwnerLabel: "deleted-uid", clusterReadBindingTag: "true"}},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: testClusterReadRole},
+	}
+	unrelated := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "someone-else"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "view"}}
+	for _, o := range []client.Object{orphan, unrelated} {
+		if err := r.Create(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.SweepClusterRead(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var all rbacv1.ClusterRoleBindingList
+	if err := r.List(ctx, &all); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, b := range all.Items {
+		got[b.Name] = true
+	}
+	if got["apc-gone-cluster-read"] || !got["someone-else"] || !got[clusterReadBindingName(w)] {
+		t.Fatalf("after the sweep: %v", got)
+	}
+	// Unlisting the cell makes its binding an orphan too.
+	r.Config.ClusterRead = testClusterRead()
+	if err := r.SweepClusterRead(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clusterReadBinding(r, w); !apierrors.IsNotFound(err) {
+		t.Fatalf("binding of an unlisted cell survived the sweep: %v", err)
+	}
+}
+
 func TestClusterReadFailsClosedWithoutACiliumPolicy(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
 	useServiceProxy(r)
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
 	seedMCPToken(t, r)
 	if err := r.ensure(ctx, w); err == nil {
 		t.Fatal("cluster read enabled on a provider that cannot scope it")
@@ -293,7 +491,8 @@ func TestClusterReadFailsClosedWithoutACiliumPolicy(t *testing.T) {
 func TestClusterReadMissingTokenSourceGrantsNothing(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
+	seedClusterReadGuard(t, r)
 	if err := r.ensure(ctx, w); err == nil {
 		t.Fatal("expected the missing MCP token Secret to block")
 	}
@@ -303,7 +502,7 @@ func TestClusterReadMissingTokenSourceGrantsNothing(t *testing.T) {
 }
 
 func TestValidateClusterRead(t *testing.T) {
-	good := func() *ClusterReadConfig { return testClusterRead("work") }
+	good := func() *ClusterReadConfig { return testClusterRead("control/work") }
 	if err := validateClusterRead(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -312,8 +511,12 @@ func TestValidateClusterRead(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(*ClusterReadConfig){
 		"no role":           func(c *ClusterReadConfig) { c.ClusterRole = "" },
-		"bad cell":          func(c *ClusterReadConfig) { c.Cells = []string{"Not_A_Name"} },
-		"duplicate cell":    func(c *ClusterReadConfig) { c.Cells = []string{"a", "a"} },
+		"no policy":         func(c *ClusterReadConfig) { c.AdmissionPolicy = "" },
+		"bare cell name":    func(c *ClusterReadConfig) { c.Cells = []string{"work"} },
+		"empty namespace":   func(c *ClusterReadConfig) { c.Cells = []string{"/work"} },
+		"nested path":       func(c *ClusterReadConfig) { c.Cells = []string{"a/b/c"} },
+		"bad cell":          func(c *ClusterReadConfig) { c.Cells = []string{"control/Not_A_Name"} },
+		"duplicate cell":    func(c *ClusterReadConfig) { c.Cells = []string{"x/a", "x/a"} },
 		"too many cells":    func(c *ClusterReadConfig) { c.Cells = make([]string, 17) },
 		"http server":       func(c *ClusterReadConfig) { c.Target.Server = "http://kubernetes.default.svc.cluster.local" },
 		"short server name": func(c *ClusterReadConfig) { c.Target.Server = "https://kubernetes" },
@@ -356,7 +559,7 @@ func TestClusterReadCoexistsWithCellTelemetry(t *testing.T) {
 	ctx := context.Background()
 	r, w, _ := fixture(t)
 	r.Network = provider{network.Cilium{Telemetry: testScraper}}
-	r.Config.ClusterRead = testClusterRead("project")
+	r.Config.ClusterRead = testClusterRead("control/project")
 	seedMCPToken(t, r)
 	if err := r.ensure(ctx, w); err != nil {
 		t.Fatal(err)

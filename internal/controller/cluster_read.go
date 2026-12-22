@@ -35,7 +35,8 @@ import (
 //   - optionally a copy of the MCP bearer token.
 //
 // The list lives in the installation's values, never in the ProjectWorkspace,
-// so nobody who can edit a cell can widen it. The worker's pod specification
+// and names each cell as <namespace>/<name>, so neither editing a cell nor
+// creating a same-named one in another namespace can widen it. The worker's pod specification
 // carries the feature (a different ServiceAccount, a volume), so it is fixed
 // at creation like the session hub: a cell listed or unlisted later is
 // revoked at once, and the controller says to recreate it.
@@ -56,10 +57,16 @@ const (
 // ClusterReadConfig is the installation's cluster read setting
 // (CLUSTER_READ_JSON). A nil config means the feature is off.
 type ClusterReadConfig struct {
-	// Cells are the ProjectWorkspace names that get cluster read.
+	// Cells are the ProjectWorkspaces that get cluster read, each written
+	// <namespace>/<name>. A bare name is refused: names are only unique
+	// within a namespace.
 	Cells []string `json:"cells"`
 	// ClusterRole is the read-only ClusterRole the chart installs.
 	ClusterRole string `json:"clusterRole"`
+	// AdmissionPolicy names the ValidatingAdmissionPolicy and its binding
+	// (same name) that confine the controller's ClusterRoleBinding writes.
+	// The controller grants nothing while either is missing.
+	AdmissionPolicy string `json:"admissionPolicy"`
 	// Target is what the cell's worker may reach.
 	Target network.ClusterReadTarget `json:"target"`
 	// MCPTokenSecret names a Secret in the control namespace whose "token"
@@ -78,14 +85,23 @@ func validateClusterRead(c *ClusterReadConfig) error {
 		return errors.New("cluster read lists more than 16 cells")
 	}
 	seen := map[string]bool{}
-	for _, name := range c.Cells {
-		if errs := validation.IsDNS1123Label(name); len(errs) > 0 {
-			return fmt.Errorf("cluster read cell %q invalid: %s", name, strings.Join(errs, "; "))
+	for _, cell := range c.Cells {
+		ns, name, ok := strings.Cut(cell, "/")
+		if !ok {
+			return fmt.Errorf("cluster read cell %q must be written <namespace>/<name>", cell)
 		}
-		if seen[name] {
-			return fmt.Errorf("cluster read cell %q listed twice", name)
+		for _, part := range []string{ns, name} {
+			if errs := validation.IsDNS1123Label(part); len(errs) > 0 {
+				return fmt.Errorf("cluster read cell %q invalid: %s", cell, strings.Join(errs, "; "))
+			}
 		}
-		seen[name] = true
+		if seen[cell] {
+			return fmt.Errorf("cluster read cell %q listed twice", cell)
+		}
+		seen[cell] = true
+	}
+	if errs := validation.IsDNS1123Subdomain(c.AdmissionPolicy); c.AdmissionPolicy == "" || len(errs) > 0 {
+		return errors.New("cluster read admissionPolicy must be a valid policy name")
 	}
 	if errs := validation.IsDNS1123Subdomain(c.ClusterRole); c.ClusterRole == "" || len(errs) > 0 {
 		return errors.New("cluster read clusterRole must be a valid ClusterRole name")
@@ -106,7 +122,50 @@ func validateClusterRead(c *ClusterReadConfig) error {
 
 func (r *Reconciler) usesClusterRead(w *api.ProjectWorkspace) bool {
 	c := r.Config.ClusterRead
-	return c != nil && slices.Contains(c.Cells, w.Name)
+	return c != nil && slices.Contains(c.Cells, w.Namespace+"/"+w.Name)
+}
+
+var admissionPolicyGVK = schema.GroupVersionKind{Group: "admissionregistration.k8s.io", Version: "v1", Kind: "ValidatingAdmissionPolicy"}
+var admissionPolicyBindingGVK = schema.GroupVersionKind{Group: "admissionregistration.k8s.io", Version: "v1", Kind: "ValidatingAdmissionPolicyBinding"}
+
+// requireClusterReadGuard fails closed: the controller holds create on
+// ClusterRoleBindings only because an admission policy confines it to the
+// read-only role. Without the policy and a Deny binding (not yet installed,
+// or deleted by hand) it must grant nothing.
+func (r *Reconciler) requireClusterReadGuard(ctx context.Context, c *ClusterReadConfig) error {
+	pol := &unstructured.Unstructured{}
+	pol.SetGroupVersionKind(admissionPolicyGVK)
+	if err := r.Get(ctx, client.ObjectKey{Name: c.AdmissionPolicy}, pol); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("cluster read refused: admission policy %s is missing", c.AdmissionPolicy)
+		}
+		return err
+	}
+	if pol.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("cluster read refused: admission policy %s is being deleted", c.AdmissionPolicy)
+	}
+	if fp, _, _ := unstructured.NestedString(pol.Object, "spec", "failurePolicy"); fp != "Fail" {
+		return fmt.Errorf("cluster read refused: admission policy %s does not fail closed", c.AdmissionPolicy)
+	}
+	b := &unstructured.Unstructured{}
+	b.SetGroupVersionKind(admissionPolicyBindingGVK)
+	if err := r.Get(ctx, client.ObjectKey{Name: c.AdmissionPolicy}, b); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("cluster read refused: admission policy binding %s is missing", c.AdmissionPolicy)
+		}
+		return err
+	}
+	if b.GetDeletionTimestamp() != nil {
+		return fmt.Errorf("cluster read refused: admission policy binding %s is being deleted", c.AdmissionPolicy)
+	}
+	if name, _, _ := unstructured.NestedString(b.Object, "spec", "policyName"); name != c.AdmissionPolicy {
+		return fmt.Errorf("cluster read refused: admission policy binding %s does not name policy %s", c.AdmissionPolicy, c.AdmissionPolicy)
+	}
+	actions, _, _ := unstructured.NestedStringSlice(b.Object, "spec", "validationActions")
+	if !slices.Contains(actions, "Deny") {
+		return fmt.Errorf("cluster read refused: admission policy binding %s does not deny", c.AdmissionPolicy)
+	}
+	return nil
 }
 
 func clusterReadBindingName(w *api.ProjectWorkspace) string {
@@ -210,6 +269,9 @@ func (r *Reconciler) ensureClusterRead(ctx context.Context, w *api.ProjectWorksp
 	policy, ok := r.Network.(network.ClusterReadPolicy)
 	if !ok {
 		return errors.New("the network provider cannot scope cluster read to one cell; remove this cell from clusterRead.cells")
+	}
+	if err := r.requireClusterReadGuard(ctx, c); err != nil {
+		return err
 	}
 	ns := namespace(w)
 	if err := r.upsertOwned(ctx, w, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: clusterReadAccount, Namespace: ns}, AutomountServiceAccountToken: boolp(false)}, func(cur client.Object) bool {
@@ -324,9 +386,9 @@ func (r *Reconciler) syncClusterReadPolicy(ctx context.Context, w *api.ProjectWo
 }
 
 // ensureClusterReadBinding makes the ClusterRoleBinding bind exactly the
-// cell's cluster-read ServiceAccount to the read-only role. The roleRef of a
-// binding is immutable, so a binding that points elsewhere is deleted and
-// recreated; one not labelled for this project is never adopted.
+// cell's cluster-read ServiceAccount to the read-only role. A binding that
+// points elsewhere or lists other subjects is deleted and recreated, never
+// updated; one not labelled for this project is never adopted.
 func (r *Reconciler) ensureClusterReadBinding(ctx context.Context, w *api.ProjectWorkspace, role string) error {
 	name := clusterReadBindingName(w)
 	wantRef := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role}
@@ -339,13 +401,12 @@ func (r *Reconciler) ensureClusterReadBinding(ctx context.Context, w *api.Projec
 		return err
 	case cur.Labels[api.OwnerLabel] != string(w.UID):
 		return fmt.Errorf("ClusterRoleBinding %s is not owned by this project", name)
-	case cur.RoleRef == wantRef:
-		if slices.Equal(cur.Subjects, subjects) {
-			return nil
-		}
-		cur.Subjects = subjects
-		return r.Update(ctx, cur)
+	case cur.RoleRef == wantRef && slices.Equal(cur.Subjects, subjects):
+		return nil
 	default:
+		// A changed roleRef is immutable, and the controller may not edit a
+		// binding (RBAC and the admission policy both forbid it): delete it
+		// and create it again.
 		if err := r.Delete(ctx, cur); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
@@ -403,9 +464,12 @@ func (r *Reconciler) revokeClusterRead(ctx context.Context, w *api.ProjectWorksp
 		}
 	}
 	for _, obj := range []client.Object{
-		// The ServiceAccount and kubeconfig ConfigMap stay: they hold no
-		// permission, and a worker pod that still mounts them must restart.
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: clusterReadMCPSecret, Namespace: ns}},
+		// The ServiceAccount goes too: a token minted for it by hand would
+		// otherwise revive if the cell is listed again, and a worker pod that
+		// still mounts it or the kubeconfig must fail to restart.
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: clusterReadConfigMap, Namespace: ns}},
+		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: clusterReadAccount, Namespace: ns}},
 	} {
 		found := obj.DeepCopyObject().(client.Object)
 		switch err := r.Get(ctx, client.ObjectKeyFromObject(obj), found); {
@@ -421,5 +485,55 @@ func (r *Reconciler) revokeClusterRead(ctx context.Context, w *api.ProjectWorksp
 			}
 		}
 	}
+	return nil
+}
+
+// SweepClusterRead deletes every cluster read ClusterRoleBinding that no
+// longer belongs to a listed, existing cell: bindings left by a workspace
+// removed while the controller was down, or by a cell unlisted while its
+// workspace is gone. It runs once at startup; the per-cell path covers the
+// rest. Bindings it did not label are never touched.
+func (r *Reconciler) SweepClusterRead(ctx context.Context) error {
+	if r.Config.ClusterRead == nil {
+		return nil
+	}
+	var list api.ProjectWorkspaceList
+	if err := r.List(ctx, &list, client.InNamespace(r.Config.Namespace)); err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for i := range list.Items {
+		if w := &list.Items[i]; r.usesClusterRead(w) && w.DeletionTimestamp == nil {
+			keep[string(w.UID)] = true
+		}
+	}
+	var bindings rbacv1.ClusterRoleBindingList
+	if err := r.List(ctx, &bindings, client.MatchingLabels{clusterReadBindingTag: "true"}); err != nil {
+		return err
+	}
+	var errs []error
+	for i := range bindings.Items {
+		b := &bindings.Items[i]
+		if keep[b.Labels[api.OwnerLabel]] {
+			continue
+		}
+		if err := r.Delete(ctx, b); err != nil && !apierrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ClusterReadSweeper is a manager Runnable that runs SweepClusterRead once
+// when this replica becomes leader, then idles. A failed sweep stops the
+// manager, so an orphaned grant is retried by the restart, never ignored.
+type ClusterReadSweeper struct{ Reconciler *Reconciler }
+
+// Start implements manager.Runnable.
+func (s ClusterReadSweeper) Start(ctx context.Context) error {
+	if err := s.Reconciler.SweepClusterRead(ctx); err != nil {
+		return fmt.Errorf("cluster read startup sweep: %w", err)
+	}
+	<-ctx.Done()
 	return nil
 }

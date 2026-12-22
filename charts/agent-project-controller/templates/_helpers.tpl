@@ -209,6 +209,12 @@ cluster-read ServiceAccount: read-only, no Secrets, no log read, no exec. */}}
 {{- printf "%s-%s" .Release.Namespace .Release.Name | trunc 51 | trimSuffix "-" }}-cluster-read
 {{- end -}}
 
+{{/* Name of the policy and binding that confine the controller's
+ClusterRoleBinding writes while cluster read is on. */}}
+{{- define "apc.clusterReadPolicy" -}}
+{{ include "apc.policyPrefix" . }}-cluster-read-binding
+{{- end -}}
+
 {{/* True when the opt-in per-cell cluster read is switched on. */}}
 {{- define "apc.clusterRead" -}}
 {{- if .Values.clusterRead.enabled }}true{{ end }}

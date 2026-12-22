@@ -33,7 +33,7 @@ Off by default. `notifications.enabled: true` with `notifications.ntfy.url`, `no
 
 ## Cluster read (optional)
 
-Off by default. `clusterRead.enabled: true` plus a list of cell names gives only those cells a read-only view of the cluster (`kubectl`, optionally a read-only Grafana MCP service): a ServiceAccount bound to a get/list/watch ClusterRole without Secrets, pod logs or exec, and a per-cell Cilium policy for the API server. Needs Cilium and admission policies. See [cluster read](../../docs/cluster-read.md).
+Off by default. `clusterRead.enabled: true` plus a list of cell names gives only those cells a read-only view of the cluster (`kubectl`, optionally a read-only Grafana MCP service): a ServiceAccount bound to a get/list/watch ClusterRole without Secrets, pod logs or exec, and a per-cell Cilium policy for the API server. Cells are written `<namespace>/<name>`. Needs Cilium and admission policies; the controller grants nothing while its admission guard is missing. The role also exposes ConfigMaps and pod specs in every namespace: read the disclosure notes first. See [cluster read](../../docs/cluster-read.md).
 
 ## Telemetry (optional)
 
