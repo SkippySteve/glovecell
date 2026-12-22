@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import {api, type HubDevice, type HubOffer} from './api';
 import {useData} from './data';
+import {DesktopPairingCells} from './DesktopPairing';
 import {Button, Callout, Card, CardHeader} from './ui';
 
 export function Hub() {
@@ -24,7 +25,12 @@ export function Hub() {
   useEffect(() => { refresh(); }, [refresh]);
 
   if (!session.hubPairing) {
-    return <Callout variant="warning" title="Hub pairing is off" description="This controller has no HUB_ADMIN_URL. Phone pairing stays on the hub pod until that private admin path is configured." />;
+    return (
+      <div className="stack">
+        <Callout variant="warning" title="Hub pairing is off" description="This controller has no HUB_ADMIN_URL. Phone pairing stays on the hub pod until that private admin path is configured." />
+        <DesktopPairingCells />
+      </div>
+    );
   }
 
   const mint = async () => {
@@ -78,6 +84,7 @@ export function Hub() {
           </ul>
         )}
       </Card>
+      <DesktopPairingCells />
     </div>
   );
 }
