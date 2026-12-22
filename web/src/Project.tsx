@@ -1,6 +1,7 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {api, type Project as ProjectWorkspace} from './api';
 import {useData} from './data';
+import {DesktopOrcaPairing} from './DesktopPairing';
 import {LanHostList} from './LanHosts';
 import {pausedForEdits, projectState, settled} from './state';
 import {ruleDrafts as drafts} from './workspace/sources/drafts';
@@ -46,6 +47,7 @@ export function ProjectOverview({p}: {p: ProjectWorkspace}) {
           : session.t3Connect ? <div className="stack"><p className="muted">Choose this project environment in T3. Sign in with the account authorized for the controller.</p><div><a className="link-button" href="https://app.t3.codes" target="_blank" rel="noopener noreferrer">Open T3 Connect ↗</a></div></div>
           : <div className="copy-field"><code>{command}</code><Button size="small" variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(command); setCopied(true); } catch { toast('Copy failed; select the command instead.', true); } }}>{copied ? 'Copied' : 'Copy'}</Button></div>}
       </Card>
+      <DesktopOrcaPairing p={p} />
       <ClientRegistrations name={p.metadata.name} />
       <dl className="facts">{facts.map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
       {(p.spec.lanHosts || []).length ? <Card variant="sunk" width="full">

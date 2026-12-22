@@ -10,7 +10,7 @@ export interface ProviderGrant { name: string; addedBy?: string; addedAt?: strin
 export interface Condition { type: string; status: string; reason: string; message: string; observedGeneration?: number }
 export interface Project {
   metadata: { name: string; uid?: string; generation?: number; resourceVersion?: string };
-  spec: { repository: string; desiredState: 'Running' | 'Paused' | 'Removed'; https?: HTTPSRule[]; accessProfileName?: string; repositories?: ProjectRepository[]; lanHosts?: LANHost[]; providers?: ProviderGrant[] };
+  spec: { repository: string; orchestratorClassName?: string; desiredState: 'Running' | 'Paused' | 'Removed'; https?: HTTPSRule[]; accessProfileName?: string; repositories?: ProjectRepository[]; lanHosts?: LANHost[]; providers?: ProviderGrant[] };
   status?: { phase?: string; namespace?: string; observedGeneration?: number; conditions?: Condition[] };
 }
 // Access levels (docs/access-levels.md): GET /api/v1/access-profiles and a cell's AccessGrants.
@@ -46,6 +46,8 @@ export async function orchestratorClasses(): Promise<OrchestratorClasses | null>
 export interface AuditRecord { time: string; action: string; message?: string }
 export interface Session { actor?: string; oidc?: boolean; sandboxControl?: boolean; t3Connect?: boolean; githubOwner?: string; runRecords?: boolean; handoffs?: boolean; orcaProjects?: boolean; orcaSandbox?: string; orcaNamespace?: string; lanHosts?: boolean; lanAllowed?: string[]; downloads?: boolean; downloadMaxBytes?: number; uploads?: boolean; uploadChunkBytes?: number; providers?: string[]; hubPairing?: boolean; orcaSpokePairing?: boolean; providerLogins?: boolean }
 export interface HubOffer { available: boolean; endpoint: string; pairingUrl?: string; qrDataUrl?: string; deviceId?: string; expiresAt: number }
+// POST workspaces/{name}/orca-pairing. expiresAt (ms since epoch) is shown only when the controller reports it.
+export interface OrcaPairingOffer { available: boolean; endpoint: string; pairingUrl?: string; deviceId?: string; scope?: string; expiresAt?: number; reason?: string }
 export interface HubDevice { deviceId: string; name: string; pairedAt: number }
 export interface Repository { full_name: string }
 
