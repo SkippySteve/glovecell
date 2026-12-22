@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	"strings"
 	"testing"
 
@@ -42,12 +43,20 @@ func testClusterRead(cells ...string) *ClusterReadConfig {
 // controller insists on before it grants anything.
 func seedClusterReadGuard(t *testing.T, r *Reconciler) {
 	t.Helper()
-	pol := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"failurePolicy": "Fail"}}}
-	pol.SetGroupVersionKind(admissionPolicyGVK)
-	pol.SetName(testClusterReadPolicy)
-	bind := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"policyName": testClusterReadPolicy, "validationActions": []any{"Deny"}}}}
-	bind.SetGroupVersionKind(admissionPolicyBindingGVK)
-	bind.SetName(testClusterReadPolicy)
+	// Typed objects: the fake client's scheme knows these kinds, and its
+	// managed-fields tracker refuses unstructured copies of them.
+	fail := admissionregistrationv1.Fail
+	pol := &admissionregistrationv1.ValidatingAdmissionPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: testClusterReadPolicy},
+		Spec:       admissionregistrationv1.ValidatingAdmissionPolicySpec{FailurePolicy: &fail},
+	}
+	bind := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: testClusterReadPolicy},
+		Spec: admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
+			PolicyName:        testClusterReadPolicy,
+			ValidationActions: []admissionregistrationv1.ValidationAction{admissionregistrationv1.Deny},
+		},
+	}
 	for _, o := range []client.Object{pol, bind} {
 		if err := r.Create(context.Background(), o); err != nil {
 			t.Fatal(err)
@@ -377,21 +386,24 @@ func TestClusterReadFailsClosedWithoutTheAdmissionGuard(t *testing.T) {
 	for name, mutate := range map[string]func(*testing.T, *Reconciler){
 		"no policy and no binding": func(*testing.T, *Reconciler) {},
 		"binding only": func(t *testing.T, r *Reconciler) {
-			bind := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"policyName": testClusterReadPolicy, "validationActions": []any{"Deny"}}}}
-			bind.SetGroupVersionKind(admissionPolicyBindingGVK)
-			bind.SetName(testClusterReadPolicy)
+			bind := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: testClusterReadPolicy},
+				Spec: admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
+					PolicyName:        testClusterReadPolicy,
+					ValidationActions: []admissionregistrationv1.ValidationAction{admissionregistrationv1.Deny},
+				},
+			}
 			if err := r.Create(context.Background(), bind); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"audit-only binding": func(t *testing.T, r *Reconciler) {
 			seedClusterReadGuard(t, r)
-			b := &unstructured.Unstructured{}
-			b.SetGroupVersionKind(admissionPolicyBindingGVK)
+			b := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
 			if err := r.Get(context.Background(), types.NamespacedName{Name: testClusterReadPolicy}, b); err != nil {
 				t.Fatal(err)
 			}
-			_ = unstructured.SetNestedStringSlice(b.Object, []string{"Audit"}, "spec", "validationActions")
+			b.Spec.ValidationActions = []admissionregistrationv1.ValidationAction{admissionregistrationv1.Audit}
 			if err := r.Update(context.Background(), b); err != nil {
 				t.Fatal(err)
 			}
