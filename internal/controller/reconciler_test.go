@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	"strings"
 	"testing"
 
@@ -88,6 +89,7 @@ func fixture(t *testing.T) (*Reconciler, *api.ProjectWorkspace, *host) {
 	runtimeClass.SetName("gvisor")
 	_ = networkingv1.AddToScheme(s)
 	_ = rbacv1.AddToScheme(s)
+	_ = admissionregistrationv1.AddToScheme(s)
 	policy := corev1.PersistentVolumeReclaimDelete
 	w := &api.ProjectWorkspace{ObjectMeta: metav1.ObjectMeta{Name: "project", Namespace: "control", UID: types.UID("12345678-1234-1234-1234-123456789012"), Generation: 1, Finalizers: []string{api.Finalizer}}, Spec: api.WorkspaceSpec{Repository: "steve/project", DesiredState: "Running"}}
 	c := fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(w).WithObjects(w, runtimeClass, &storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "delete"}, ReclaimPolicy: &policy}).Build()

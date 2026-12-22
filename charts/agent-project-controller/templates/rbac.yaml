@@ -110,6 +110,24 @@ rules:
     resourceNames: [{{ include "apc.hubLogsRole" . }}]
     verbs: [bind]
 {{- end }}
+{{- if include "apc.clusterRead" . }}
+  # Per-cell cluster read: the controller may bind only the read-only role
+  # below, by ClusterRoleBinding, and only for cluster-read ServiceAccounts in
+  # project namespaces (the admission policy cluster-read-binding repeats it).
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [{{ include "apc.clusterReadRole" . }}]
+    verbs: [bind]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterrolebindings]
+    verbs: [get, list, watch, create, delete]
+  # Fail closed: the controller reads (only) its own guard before it grants
+  # and grants nothing while the policy or its Deny binding is missing.
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [{{ include "apc.clusterReadPolicy" . }}]
+    verbs: [get]
+{{- end }}
 {{- if .Values.gloveHub.enabled }}
   # glove-hub's worker lookup and exec, bound per Herdr cell to the hub's
   # ServiceAccount (GLOVE_HUB_EXEC_CLUSTER_ROLE).
@@ -135,6 +153,25 @@ rules:
   - apiGroups: ['']
     resources: [pods/exec]
     verbs: [create]
+{{- end }}
+{{- if include "apc.clusterRead" . }}
+---
+# Read-only cluster view for opted-in cells. get, list and watch only, and
+# deliberately no Secrets, no log read, no exec and no write verb. Bound
+# only by the controller, one ClusterRoleBinding per listed cell.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "apc.clusterReadRole" . }}
+rules:
+  - apiGroups: ['']
+    resources: [namespaces, nodes, pods, services, endpoints, configmaps, events, persistentvolumeclaims, persistentvolumes, serviceaccounts, resourcequotas, limitranges, replicationcontrollers]
+    verbs: [get, list, watch]
+  - apiGroups: [{{ range $i, $g := concat .Values.clusterRead.apiGroups .Values.clusterRead.extraApiGroups }}{{ if $i }}, {{ end }}{{ $g | quote }}{{ end }}]
+    resources: ['*']
+    verbs: [get, list, watch]
+  - nonResourceURLs: [/version, /healthz, /livez, /readyz]
+    verbs: [get]
 {{- end }}
 {{- if include "apc.hubLogs" . }}
 ---

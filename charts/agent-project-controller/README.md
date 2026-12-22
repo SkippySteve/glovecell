@@ -31,6 +31,10 @@ backend). Pairing offers use `publicAddress` only
 
 Off by default. `notifications.enabled: true` with `notifications.ntfy.url`, `notifications.ntfy.topic` and `notifications.ntfy.existingSecret` (a Secret you create, holding an ntfy token that may publish to the topic under `tokenKey`) makes the controller send one push notification when a request starts waiting for approval. The text names only what Glovecell observed, never an agent's words, and links to the console, where approval happens. Allow the controller's egress to the ntfy server if your network policy restricts it. Details: [notifications](../../docs/notifications.md).
 
+## Cluster read (optional)
+
+Off by default. `clusterRead.enabled: true` plus a list of cell names gives only those cells a read-only view of the cluster (`kubectl`, optionally a read-only Grafana MCP service): a ServiceAccount bound to a get/list/watch ClusterRole without Secrets, pod logs or exec, and a per-cell Cilium policy for the API server. Cells are written `<namespace>/<name>`. Needs Cilium and admission policies; the controller grants nothing while its admission guard is missing. The role also exposes ConfigMaps and pod specs in every namespace: read the disclosure notes first. See [cluster read](../../docs/cluster-read.md).
+
 ## Telemetry (optional)
 
 Off by default. `telemetry.enabled: true` plus your collector's OTLP address (`telemetry.otlp.endpoint`), an optional auth Secret, the collector's namespace and pod labels, and three switches: per-sandbox counters (`cells`), Prometheus Operator PodMonitors and the Grafana dashboard. The chart sets every component's settings and network rules. Recipes for the OpenTelemetry Collector, Grafana Alloy and OpenObserve: [installation](../../docs/installation.md#telemetry).

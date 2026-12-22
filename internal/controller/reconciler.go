@@ -117,6 +117,10 @@ type Config struct {
 	// HubServiceAccount is the hub's ServiceAccount name (default orca-hub).
 	HubServiceAccount string
 
+	// ClusterRead is the opt-in per-cell cluster read (cluster_read.go). Nil:
+	// off.
+	ClusterRead *ClusterReadConfig
+
 	// HerdrCoreEnabled starts herdr-core (`hc server`) in workers whose
 	// OrchestratorClassName matches HerdrOrchestratorClass (docs/herdr.md).
 	// Off by default; requires the workspace image that ships hc.
@@ -196,6 +200,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := validateHubLogs(c.HubLogsClusterRole, c.HubServiceAccount, c.OrcaHubSpoke); err != nil {
+		return err
+	}
+	if err := validateClusterRead(c.ClusterRead); err != nil {
 		return err
 	}
 	if err := validateGloveHub(c.GloveHubExecClusterRole, c.GloveHubNamespace, c.GloveHubServiceAccount, c.HerdrCoreEnabled); err != nil {
@@ -740,6 +747,11 @@ func (r *Reconciler) ensure(ctx context.Context, w *api.ProjectWorkspace) error 
 		return e
 	}
 	if e = r.ensureGloveHubAccess(ctx, w); e != nil {
+		return e
+	}
+	// Cluster read is granted or revoked before the rest, for the same reason
+	// as LAN grants: a revocation must not wait for an unrelated step.
+	if e = r.ensureClusterRead(ctx, w); e != nil {
 		return e
 	}
 	// LAN grants apply before the rest of the project objects, so removing one
@@ -1477,7 +1489,11 @@ func (r *Reconciler) remove(ctx context.Context, w *api.ProjectWorkspace) error 
 	// Feed failure must not prevent stopping work or revoking external access.
 	feedErr := r.syncAuditAssignmentFeed(ctx, w, false)
 	stopErr := r.stop(ctx, w)
-	var accessErr error
+	var accessErr, clusterReadErr error
+	if r.Config.ClusterRead != nil {
+		// External access: verified gone before removal reports completion.
+		clusterReadErr = r.revokeClusterRead(ctx, w)
+	}
 	if w.Spec.OrchestratorClassName != "" {
 		accessErr = r.removeOrchestrator(ctx, w)
 		if r.Access == nil {
@@ -1518,7 +1534,7 @@ func (r *Reconciler) remove(ctx context.Context, w *api.ProjectWorkspace) error 
 			return errors.New("credential ledger missing; operator recovery required")
 		}
 	}
-	if e := errors.Join(feedErr, stopErr, accessErr); e != nil {
+	if e := errors.Join(feedErr, stopErr, accessErr, clusterReadErr); e != nil {
 		return e
 	}
 	if e = r.audit(ctx, w, "access-revoked"); e != nil {
@@ -1867,6 +1883,9 @@ func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *co
 	}
 	if policy := r.agentOrchestratorIngressPolicy(w); policy != nil {
 		objects = append(objects, policy)
+	}
+	if r.usesClusterRead(w) {
+		addClusterRead(&spec, r.Config.ClusterRead)
 	}
 	if r.usesSessionHub(w) {
 		if !r.Config.SessionHubEnabled {

@@ -150,6 +150,55 @@ telemetry:
     namespace: ''
     labels:
       grafana_dashboard: '1'
+# Opt-in, per-cell read-only cluster access (docs/cluster-read.md). Off by
+# default. A cell named in cells gets a ServiceAccount bound to a read-only
+# ClusterRole (get, list, watch; never Secrets, pods/log or exec), a kubectl
+# kubeconfig with a short-lived projected token, and a CiliumNetworkPolicy
+# opening only the API server (and the MCP service below). The list lives
+# here, never in the cell, so nobody who can edit a cell can widen it.
+# Needs NETWORK_PROVIDER=cilium and admissionPolicies.enabled. A cell listed
+# or unlisted after it exists is revoked at once and must be recreated.
+clusterRead:
+  enabled: false
+  # ProjectWorkspaces (at most 16), each written <namespace>/<name> (a bare
+  # name is refused: names are only unique within a namespace), each created
+  # after it is listed.
+  cells: []
+  target:
+    # What the cell's kubeconfig points at; must be a full DNS name.
+    server: https://kubernetes.default.svc.cluster.local:443
+    # The API server's own port after Service translation (Cilium).
+    apiServerPort: 6443
+    # Optional single control-plane addresses (x.x.x.x/32) when the
+    # kube-apiserver entity does not match your control plane.
+    apiServerCIDRs: []
+  # Optional read-only Grafana MCP service reached over the cluster network.
+  grafanaMCP:
+    url: ''
+    namespace: ''
+    podLabels: {}
+    port: 8000
+    # Secret in the release namespace with a "token" key, copied into each
+    # listed cell for the MCP service. Empty: no token.
+    tokenSecret: ''
+  # API groups the read role covers with get/list/watch on every resource
+  # (core resources other than Secrets are listed in the role itself).
+  apiGroups:
+    - apps
+    - batch
+    - networking.k8s.io
+    - discovery.k8s.io
+    - policy
+    - autoscaling
+    - storage.k8s.io
+    - rbac.authorization.k8s.io
+    - events.k8s.io
+    - gateway.networking.k8s.io
+    - cilium.io
+    - projects.agentwork.dev
+  # Refused at render: "", "*" and groups that can hold secret material (for
+  # example external-secrets.io, cert-manager.io, bitnami.com).
+  extraApiGroups: []
 # The default AccessProfiles (locked, ask, standard, open, custom; docs/access-levels.md).
 # locked is the cluster default for new cells. Set false to manage profiles yourself.
 accessProfiles:

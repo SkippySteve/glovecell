@@ -665,6 +665,16 @@ func run(ctx context.Context) error {
 		return e
 	}
 	reconciler.Config.VendorTelemetry = telemetry
+	clusterRead, e := clusterReadFromEnv()
+	if e != nil {
+		return e
+	}
+	if clusterRead != nil && len(clusterRead.Cells) > 0 {
+		if _, ok := networkProvider.(network.ClusterReadPolicy); !ok {
+			return errors.New("CLUSTER_READ_JSON lists cells, but the network provider cannot scope cluster read to one cell (use Cilium)")
+		}
+	}
+	reconciler.Config.ClusterRead = clusterRead
 	if os.Getenv("GITHUB_REPOSITORY_TOKEN_FILE") != "" {
 		reconciler.GitHubToken, e = secret("GITHUB_REPOSITORY_TOKEN_FILE")
 		if e != nil {
@@ -798,6 +808,11 @@ func run(ctx context.Context) error {
 	reconciler.Forges = &forge.Resolver{Client: direct, Namespace: ns, Default: &forge.Resolved{Driver: gitHost, Origin: origin, Owner: owner, Forge: host}}
 	if e = reconciler.Setup(manager); e != nil {
 		return e
+	}
+	if reconciler.Config.ClusterRead != nil {
+		if e = manager.Add(controller.ClusterReadSweeper{Reconciler: reconciler}); e != nil {
+			return e
+		}
 	}
 	if e = (&orchestrator.ClassReconciler{Client: direct, Registry: reconciler.Orchestrators}).Setup(manager); e != nil {
 		return e
@@ -1174,6 +1189,29 @@ func providerCLI(ctx context.Context, args []string) error {
 		return e
 	}
 	return providerbroker.Import(ctx, c, providerbroker.ImportOptions{Provider: args[1], File: *file, Namespace: *namespace, ReplaceAccount: *replace}, os.Stdout)
+}
+
+// clusterReadFromEnv reads CLUSTER_READ_JSON (docs/cluster-read.md). Empty
+// means the feature is off. An unknown field is an error, so a typo never
+// silently widens or narrows access.
+func clusterReadFromEnv() (*controller.ClusterReadConfig, error) {
+	raw := strings.TrimSpace(os.Getenv("CLUSTER_READ_JSON"))
+	if raw == "" {
+		return nil, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var c controller.ClusterReadConfig
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("CLUSTER_READ_JSON: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("CLUSTER_READ_JSON: trailing data")
+	}
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
 }
 
 // sessionHubFromEnv reads SESSION_HUB_ENABLED and SESSION_HUB_AGENTS_JSON
