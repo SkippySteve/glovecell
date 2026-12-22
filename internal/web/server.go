@@ -100,11 +100,6 @@ type Reference struct {
 // matches the installed @openuidev/react-lang.
 const openUISpinnerStyle = "'sha256-vai9tBS1dbqDlLt2vYYQwJl16j1hMfOCO5KhCK8LRBg='"
 
-// consoleCSP is the console's Content-Security-Policy. img-src allows data:
-// URLs so the Hub page can show the pairing QR the hub returns as a PNG data
-// URL (hubadmin.ValidateOffer accepts only data:image/png;base64).
-const consoleCSP = "default-src 'self'; script-src 'self'; style-src 'self' " + openUISpinnerStyle + "; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-
 type actorKey struct{}
 
 // approverKey holds the approver group of an OIDC session ("" otherwise).
@@ -287,7 +282,9 @@ func (s *Server) Handler() (http.Handler, error) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", consoleCSP)
+		// img-src data: lets the Hub page show the pairing QR, a PNG data URL
+		// (hubadmin.ValidateOffer accepts nothing else).
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' "+openUISpinnerStyle+"; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if s.OIDC != nil && r.Method == "GET" {
 			if r.URL.Path == "/auth/signed-out" {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")

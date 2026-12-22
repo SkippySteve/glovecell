@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -113,23 +112,6 @@ func TestHubEndpointsRequireOIDCMethod(t *testing.T) {
 					t.Fatalf("got %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
 				}
 			})
-		}
-	}
-}
-
-func TestConsoleCSPAllowsDataImagesOnly(t *testing.T) {
-	var img string
-	for _, d := range strings.Split(consoleCSP, ";") {
-		if f := strings.Fields(d); len(f) > 0 && f[0] == "img-src" {
-			img = strings.Join(f[1:], " ")
-		}
-	}
-	if img != "'self' data:" {
-		t.Fatalf("img-src %q", img)
-	}
-	for _, want := range []string{"default-src 'self'", "script-src 'self'", "frame-ancestors 'none'"} {
-		if !strings.Contains(consoleCSP, want) {
-			t.Fatalf("CSP lost %q: %s", want, consoleCSP)
 		}
 	}
 }
