@@ -76,10 +76,10 @@ describe('Pair desktop Orca', () => {
 
 describe('Pair a desktop (Hub)', () => {
   it('lists only live Orca sandboxes, linking to their pages, and never mints', () => {
-    const removed = {...cell('orca'), metadata: {name: 'gone'}, spec: {...cell('orca').spec, desiredState: 'Removed'}};
-    const pending = {...cell('orca', 'Pending'), metadata: {name: 'beta'}};
-    const t3 = {...cell('t3'), metadata: {name: 'gamma'}};
-    projects = [cell('orca'), pending, t3, removed];
+    const named = (name: string, p: Project): Project => ({...p, metadata: {name}});
+    const removed = cell('orca');
+    removed.spec.desiredState = 'Removed';
+    projects = [cell('orca'), named('beta', cell('orca', 'Pending')), named('gamma', cell('t3')), named('gone', removed)];
     render(<DesktopPairingCells />);
     const links = [...document.querySelectorAll('[data-testid="desktop-pairing-cells"] a')].map(a => a.getAttribute('href'));
     expect(links).toEqual(['#/projects/alpha', '#/projects/beta']);
