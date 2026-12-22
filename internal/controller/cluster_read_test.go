@@ -353,7 +353,10 @@ func TestClusterReadKeyIncludesTheNamespace(t *testing.T) {
 	if !r.usesClusterRead(w) {
 		t.Fatal("the listed cell is not recognised")
 	}
-	other := w.DeepCopy()
+	// ProjectWorkspace has no generated DeepCopy; a value copy is enough
+	// because only scalar metadata fields change.
+	copied := *w
+	other := &copied
 	other.Namespace = "elsewhere"
 	other.UID = types.UID("aaaaaaaa-1234-1234-1234-123456789012")
 	if r.usesClusterRead(other) {
