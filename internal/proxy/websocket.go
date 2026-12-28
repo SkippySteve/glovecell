@@ -132,7 +132,7 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 	dropHopHeaders(req.Header)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
-	res, err := s.roundTrip(req.WithContext(ctx))
+	res, err := s.roundTrip(req.WithContext(ctx), false)
 	if err != nil {
 		slog.Warn("proxy upstream request failed", "failure_kind", failureKind(err))
 		countRequest(ctx, "upstream_error", 502)
@@ -153,7 +153,7 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 		countRequest(ctx, "forwarded", res.StatusCode)
 		capped := time.AfterFunc(2*time.Minute, func() { res.Body.Close(); conn.Close() })
 		defer capped.Stop()
-		dropHopHeaders(res.Header)
+		dropResponseHopHeaders(res.Header)
 		res.Close = true
 		_ = res.Write(conn)
 		return
@@ -166,7 +166,7 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 		return
 	}
 	header := res.Header.Clone()
-	dropHopHeaders(header)
+	dropResponseHopHeaders(header)
 	header.Set("Connection", "Upgrade")
 	header.Set("Upgrade", "websocket")
 	out := bufio.NewWriter(conn)
