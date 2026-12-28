@@ -176,6 +176,9 @@ func validateReference(rules []api.HTTPSRule) error {
 		if !sourceLabel.MatchString(r.Source) {
 			return errors.New("reference rule needs a source label")
 		}
+		if r.PlainHTTP {
+			return errors.New("reference rules are HTTPS only")
+		}
 		host := strings.TrimPrefix(r.Host, "*.")
 		if len(r.Host) > 253 || !dnsHost.MatchString(host) || !strings.Contains(host, ".") || host != r.Host && !WildcardAllowed(host) {
 			return errors.New("reference rule host " + r.Host + " is not an exact host or an allowed *.domain")

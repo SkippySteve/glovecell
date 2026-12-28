@@ -32,7 +32,7 @@ func TestExplicitCoreDNS(t *testing.T) {
 	if !reflect.DeepEqual(config.Nameservers, []string{"10.96.0.10"}) || !reflect.DeepEqual(config.Searches, []string{"project.svc.cluster.example", "svc.cluster.example", "cluster.example"}) || config.Options[0].Value == nil || *config.Options[0].Value != "1" {
 		t.Fatal("DNS did not select the configured resolver and search domain")
 	}
-	objects := p.Objects("project", "uid", []string{"git.example.com"})
+	objects := p.Objects("project", "uid", []string{"git.example.com"}, nil)
 	for _, obj := range objects {
 		egress, _, _ := unstructured.NestedSlice(obj.Object, "spec", "egress")
 		dns := egress[0].(map[string]any)
@@ -101,7 +101,7 @@ func TestGatewayIsProxyOnlyAndRestrictsServerNames(t *testing.T) {
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	objects := p.Objects("project", "uid", []string{"git.example.com"})
+	objects := p.Objects("project", "uid", []string{"git.example.com"}, nil)
 	worker, _, _ := unstructured.NestedSlice(objects[0].Object, "spec", "egress")
 	proxy, _, _ := unstructured.NestedSlice(objects[1].Object, "spec", "egress")
 	if len(worker) != 2 || len(proxy) != 3 {
@@ -159,7 +159,7 @@ func TestDirectDNSUsesOnlyReadyCoreDNSPodEndpoints(t *testing.T) {
 
 func TestGatewayCanAvoidCiliumSNIInterceptionWithoutWorkerPermissions(t *testing.T) {
 	p := Cilium{Gateway: &Gateway{Namespace: "gateway-system", Selector: map[string]string{"app": "gateway"}, Port: 8443, DisableSNIFilter: true}}
-	objects := p.Objects("project", "uid", []string{"git.example.com"})
+	objects := p.Objects("project", "uid", []string{"git.example.com"}, nil)
 	worker, _, _ := unstructured.NestedSlice(objects[0].Object, "spec", "egress")
 	proxy, _, _ := unstructured.NestedSlice(objects[1].Object, "spec", "egress")
 	if len(worker) != 2 || len(proxy) != 3 {
@@ -198,7 +198,7 @@ func dnsNames(t *testing.T, rule any) []string {
 // DNS relay applies (docs/access-levels.md): the worker only its proxy, the
 // proxy only its rule hosts. Cilium answers anything else REFUSED.
 func TestDNSAnswersOnlyPolicyNames(t *testing.T) {
-	objects := Cilium{}.Objects("project", "uid", []string{"api.example.com", "*.docs.example.org"})
+	objects := Cilium{}.Objects("project", "uid", []string{"api.example.com", "*.docs.example.org"}, nil)
 	worker, _, _ := unstructured.NestedSlice(objects[0].Object, "spec", "egress")
 	proxy, _, _ := unstructured.NestedSlice(objects[1].Object, "spec", "egress")
 

@@ -44,6 +44,7 @@ const (
 	reasonInspection          = "inspection-unavailable"
 	reasonUpstream            = "upstream-unavailable"
 	reasonResponseUninspected = "response-not-inspected"
+	reasonPlainCredentials    = "plain-http-no-credentials"
 )
 
 type refusalKind struct {
@@ -66,7 +67,7 @@ var refusalKinds = map[string]refusalKind{
 	reasonMalformed:           {"http_request_error", "The request named another host, used an absolute or percent-encoded target, or asked for a protocol switch. Send one plain request for the tunnel's host."},
 	reasonHeaders:             {"http_request_error", "The request headers could not be read or exceed 32 KiB."},
 	reasonTooLarge:            {"http_request_error", "Request bodies are limited to 128 MiB."},
-	reasonConnect:             {"http_request_error", "The proxy only accepts CONNECT to an HTTPS host. Plain http:// is not proxied; use https://."},
+	reasonConnect:             {"http_request_error", "The proxy accepts CONNECT to an HTTPS host, and plain http:// only for hosts a rule opts in. Use https://, or ask the operator to allow plain http:// for this exact host."},
 	reasonWebSocket:           {"http_request_denied", "WebSockets need a WEBSOCKET rule for this host and path, and are never allowed on hosts where the proxy adds credentials. " + askOperator},
 	reasonWebSocketLimit:      {"connection_limit_reached", "Too many WebSockets are open in this cell. Close one, then retry."},
 	reasonUpgradeFailed:       {"http_upgrade_failed", "The server did not accept the WebSocket upgrade."},
@@ -81,6 +82,7 @@ var refusalKinds = map[string]refusalKind{
 	reasonInspection:          {"proxy_internal_error", "The proxy could not set up inspection for this host. Retry later."},
 	reasonUpstream:            {"destination_unavailable", "The server could not be reached or did not answer in time."},
 	reasonResponseUninspected: {"proxy_internal_error", "The provider's response could not be checked, so it was withheld."},
+	reasonPlainCredentials:    {"http_request_denied", "Credentials never travel over plain http://, and hosts where the proxy adds them take https:// only. Use https://."},
 }
 
 // refusalHeader sets the Proxy-Status header and content type on h.

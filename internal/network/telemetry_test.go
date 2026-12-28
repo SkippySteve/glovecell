@@ -22,8 +22,8 @@ func specs(objects []*unstructured.Unstructured) map[string]map[string]any {
 func encoded(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestCellTelemetryRulesOnlyWhenSwitchedOn(t *testing.T) {
-	off := specs(Cilium{}.Objects("apc-x", "uid", []string{"git.example.com"}))
-	on := specs(Cilium{Telemetry: collector}.Objects("apc-x", "uid", []string{"git.example.com"}))
+	off := specs(Cilium{}.Objects("apc-x", "uid", []string{"git.example.com"}, nil))
+	on := specs(Cilium{Telemetry: collector}.Objects("apc-x", "uid", []string{"git.example.com"}, nil))
 	for _, name := range []string{"worker", "proxy"} {
 		if strings.Contains(encoded(off[name]), "4318") || strings.Contains(encoded(off[name]), "9464") {
 			t.Fatalf("%s policy opens telemetry ports while switched off", name)
@@ -100,11 +100,11 @@ func TestCellTelemetryConfiguration(t *testing.T) {
 
 func TestToolHistoryRuleOnlyForThePuller(t *testing.T) {
 	puller := &Scraper{Namespace: "glovecell-system", Selector: map[string]string{"app.kubernetes.io/component": "tool-history-puller"}}
-	counters := specs(Cilium{Telemetry: collector}.Objects("apc-x", "uid", []string{"git.example.com"}))
+	counters := specs(Cilium{Telemetry: collector}.Objects("apc-x", "uid", []string{"git.example.com"}, nil))
 	if strings.Contains(encoded(counters["proxy"]), "9466") {
 		t.Fatal("history port open without a puller")
 	}
-	on := specs(Cilium{Telemetry: collector, History: puller}.Objects("apc-x", "uid", []string{"git.example.com"}))
+	on := specs(Cilium{Telemetry: collector, History: puller}.Objects("apc-x", "uid", []string{"git.example.com"}, nil))
 	for _, name := range []string{"worker", "proxy"} {
 		if encoded(StripTelemetry(on[name])) != encoded(StripTelemetry(counters[name])) {
 			t.Fatalf("%s: switching history on changes more than telemetry rules", name)

@@ -22,6 +22,11 @@ type HTTPSRule struct {
 	Host    string   `json:"host"`
 	Methods []string `json:"methods"`
 	Paths   []string `json:"paths"`
+	// PlainHTTP also allows these methods and paths over unencrypted
+	// http:// (port 80). Anyone on the network path can read and change
+	// that traffic, so the proxy never adds a credential to it, and only an
+	// exact host on a project's own rule may set it (internal/proxy/plain_http.go).
+	PlainHTTP bool `json:"plainHTTP,omitempty"`
 	// Source labels a rule from the deployment's reference list (README
 	// "Reference rules"), such as "git:reference-sources.yaml#cilium". Only
 	// the controller sets it: the CRD has no such field, and a project's own

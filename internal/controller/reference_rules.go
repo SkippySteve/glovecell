@@ -93,8 +93,8 @@ func (r *Reconciler) syncReferenceRules(ctx context.Context, w *api.ProjectWorks
 		return err
 	}
 	ns := namespace(w)
-	oldObjects := r.Network.Objects(ns, string(w.UID), policyHosts(current))
-	newObjects := r.Network.Objects(ns, string(w.UID), policyHosts(want))
+	oldObjects := r.Network.Objects(ns, string(w.UID), policyHosts(current), proxy.PlainHosts(current.Rules))
+	newObjects := r.Network.Objects(ns, string(w.UID), policyHosts(want), proxy.PlainHosts(want.Rules))
 	if len(oldObjects) != len(newObjects) {
 		return errors.New("network provider changed during reference update")
 	}

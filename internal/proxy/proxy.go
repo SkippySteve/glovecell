@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -104,6 +105,9 @@ func Validate(c Config) error {
 			if err := validateRulePath(p); err != nil {
 				return err
 			}
+		}
+		if err := validatePlainRule(c, r); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -189,6 +193,10 @@ type Server struct {
 	Key             any
 	ReaderTransport *http.Transport
 	Transport       *http.Transport
+	// PlainTransport carries http:// requests a PlainHTTP rule allows
+	// (plain_http.go): port 80, public addresses, no keep-alive.
+	PlainTransport *http.Transport
+	plainHosts     []string
 	// Credentials resolves the secrets the proxy injects (credentials.go).
 	Credentials    credentials.Provider
 	ProviderGrants func() ([]byte, error)
@@ -239,6 +247,8 @@ func New(c Config, cert, key []byte) (*Server, error) {
 	s.grants = newGrantBook()
 	s.github = newGitHubBook()
 	s.GrantTransport = newGrantTransport(s.dialPublic)
+	s.PlainTransport = newPlainTransport(s.dialPlain)
+	s.plainHosts = PlainHosts(c.Rules)
 	s.Transport = &http.Transport{Proxy: nil, DialContext: s.dial, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 32, ForceAttemptHTTP2: false}
 	return s, nil
 }
@@ -440,6 +450,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.runtimeReady() {
 		countRequest(r.Context(), "recovery", 503)
 		httpRefusal(w, 503, "proxy recovery required", reasonRecovery)
+		return
+	}
+	// http:// to a host a PlainHTTP rule names; anything else must CONNECT.
+	if r.Method != "CONNECT" && r.URL.Scheme == "http" && slices.Contains(s.plainHosts, r.URL.Hostname()) {
+		s.servePlain(w, r)
 		return
 	}
 	if r.Method != "CONNECT" {

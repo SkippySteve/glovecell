@@ -55,7 +55,7 @@ func portKeys(t *testing.T, ports []networkingv1.NetworkPolicyPort) map[string]b
 
 func TestNetworkPolicyObjectsStayInsideTheProjectProxy(t *testing.T) {
 	policy := nativePolicy()
-	objects := policy.Objects("project-a", "uid-a", []string{"git.example.com"})
+	objects := policy.Objects("project-a", "uid-a", []string{"git.example.com"}, nil)
 	if len(objects) != 2 {
 		t.Fatalf("policies = %d", len(objects))
 	}

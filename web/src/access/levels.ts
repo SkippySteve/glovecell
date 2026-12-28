@@ -136,7 +136,7 @@ export function sandboxLevel(window: {learningEgress: boolean; phase?: EgressSta
   return {level: standing, standing, expires: 0, learning: false, supported: true, label: standing ? LEVEL_NAMES[standing] : 'Closed', note: standing ? undefined : 'No open window. Open the sandbox to see its level.'};
 }
 
-const ruleKey = (r: HTTPSRule) => `${r.host} ${[...r.methods].sort().join(',')} ${[...r.paths].sort().join(' ')}`;
+const ruleKey = (r: HTTPSRule) => `${r.host} ${[...r.methods].sort().join(',')} ${[...r.paths].sort().join(' ')}${r.plainHTTP ? ' plain' : ''}`;
 export const sameRules = (a: HTTPSRule[], b: HTTPSRule[]) => sameSet(a.map(ruleKey), b.map(ruleKey));
 
 // The profiles the controller serves; null on controllers without access profiles.

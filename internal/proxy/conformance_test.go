@@ -442,6 +442,62 @@ func TestConformancePlainHTTPRefused(t *testing.T) {
 	}
 }
 
+// Row: plain http:// for a host whose rule sets plainHTTP. The request is
+// checked against the same rule, written afresh to port 80, and the rule
+// still covers HTTPS; other hosts keep the 405.
+func TestConformancePlainHTTPOptIn(t *testing.T) {
+	cfg := Config{Rules: []api.HTTPSRule{
+		{Host: "mirror.example.org", Methods: []string{"GET"}, Paths: []string{"/debian/"}, PlainHTTP: true},
+		{Host: "api.example.com", Methods: []string{"GET"}, Paths: []string{"/"}},
+	}}
+	c := newConformance(t, cfg, http.HandlerFunc(echoProto), true)
+	plain := &upstreamLog{}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plain.add(r)
+		io.WriteString(w, "plain "+r.Host)
+	}))
+	t.Cleanup(up.Close)
+	upURL, _ := url.Parse(up.URL)
+	c.proxy.PlainTransport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != "mirror.example.org:80" {
+			t.Errorf("plain dial %s", address)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, upURL.Host)
+	}
+	client := c.client(t, false)
+	res, err := client.Get("http://mirror.example.org/debian/Release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || string(body) != "plain mirror.example.org" {
+		t.Fatalf("allowed http://: %d %q", res.StatusCode, body)
+	}
+	res, err = client.Get("http://mirror.example.org/other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRefusal(t, "plain path", res, 403, "http_request_denied", reasonPath)
+	res, err = client.Get("http://api.example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRefusal(t, "no opt-in", res, 405, "http_request_error", reasonConnect)
+	if got := plain.paths(); len(got) != 1 || got[0] != "/debian/Release" {
+		t.Fatalf("plain upstream saw %v", got)
+	}
+	// The same rule still allows HTTPS, through the inspected tunnel.
+	res, err = client.Get("https://mirror.example.org/debian/Release")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 || len(c.log.paths()) != 1 {
+		t.Fatalf("https with a plain rule: %d, TLS upstream saw %v", res.StatusCode, c.log.paths())
+	}
+}
+
 // Row: request smuggling and desync. Raw HTTP/1.1 inside the tunnel tries to
 // get a second request, or a request the rules would refuse, to the server.
 // The proxy parses one request per tunnel and writes it afresh upstream, so

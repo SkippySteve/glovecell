@@ -4,14 +4,18 @@ import {Button, CheckBoxItem, Input, TextArea} from './ui';
 
 export const METHODS: Method[] = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'WEBSOCKET'];
 // Paths are edited as text so a trailing blank line does not vanish while typing.
-export interface RuleDraft { key: number; host: string; methods: Method[]; paths: string }
+export interface RuleDraft { key: number; host: string; methods: Method[]; paths: string; plainHTTP: boolean }
 let nextKey = 0;
-export const newRule = (): RuleDraft => ({key: nextKey++, host: '', methods: ['GET', 'HEAD'], paths: '/'});
-export const toDraft = (rule: HTTPSRule): RuleDraft => ({key: nextKey++, host: rule.host, methods: rule.methods, paths: rule.paths.join('\n')});
-export const toRule = (draft: RuleDraft): HTTPSRule => ({host: draft.host.trim().toLowerCase(), methods: draft.methods, paths: draft.paths.split('\n').map(s => s.trim()).filter(Boolean)});
+export const newRule = (): RuleDraft => ({key: nextKey++, host: '', methods: ['GET', 'HEAD'], paths: '/', plainHTTP: false});
+export const toDraft = (rule: HTTPSRule): RuleDraft => ({key: nextKey++, host: rule.host, methods: rule.methods, paths: rule.paths.join('\n'), plainHTTP: !!rule.plainHTTP});
+export const toRule = (draft: RuleDraft): HTTPSRule => ({host: draft.host.trim().toLowerCase(), methods: draft.methods, paths: draft.paths.split('\n').map(s => s.trim()).filter(Boolean), ...(draft.plainHTTP ? {plainHTTP: true} : {})});
+// Plain http:// needs an exact host and no WebSocket (internal/proxy/plain_http.go).
+const plainBlocked = (rule: RuleDraft) => rule.host.trim().startsWith('*.') ? 'plain http:// needs an exact host, not *.' : rule.methods.includes('WEBSOCKET') ? 'plain http:// cannot allow WEBSOCKET' : '';
 export function rulesError(drafts: RuleDraft[]) {
   const missing = drafts.find(rule => !rule.methods.length);
-  return missing ? (missing.host || 'Each destination') + ': choose at least one method.' : '';
+  if (missing) return (missing.host || 'Each destination') + ': choose at least one method.';
+  const plain = drafts.find(rule => rule.plainHTTP && plainBlocked(rule));
+  return plain ? plain.host + ': ' + plainBlocked(plain) + '.' : '';
 }
 
 export function RuleEditor({rule, disabled, onChange, onRemove}: {rule: RuleDraft; disabled: boolean; onChange: (rule: RuleDraft) => void; onRemove: () => void}) {
@@ -33,6 +37,11 @@ export function RuleEditor({rule, disabled, onChange, onRemove}: {rule: RuleDraf
           {METHODS.map(method => <CheckBoxItem key={method} label={method} disabled={disabled} checked={rule.methods.includes(method)}
             onChange={checked => onChange({...rule, methods: checked ? [...rule.methods, method] : rule.methods.filter(m => m !== method)})} />)}
         </div>
+      </div>
+      <div className="field" role="group" aria-label="Plain HTTP">
+        <CheckBoxItem label="Also allow plain http:// (unencrypted)" disabled={disabled || (!rule.plainHTTP && !!plainBlocked(rule))} checked={rule.plainHTTP}
+          onChange={checked => onChange({...rule, plainHTTP: checked})} />
+        {rule.plainHTTP ? <p className="subtle">Anyone on the network path can read and change this traffic. The proxy never adds a credential to it. Use it only for public downloads that have no https:// address, such as some package mirrors.</p> : null}
       </div>
     </div>
   );

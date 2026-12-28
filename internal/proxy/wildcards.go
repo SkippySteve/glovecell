@@ -120,6 +120,10 @@ func ProtectedHostConflict(rules []api.HTTPSRule, protected []string) error {
 			if !hostMatches(rule.Host, strings.ToLower(host)) {
 				continue
 			}
+			// The proxy refuses plain HTTP there at runtime; say so at save time.
+			if rule.PlainHTTP {
+				return fmt.Errorf("HTTPS rule host %q: plain HTTP is not available on %s, which the controller manages", rule.Host, host)
+			}
 			// The proxy refuses WebSockets there at runtime; say so at save time.
 			if websocket {
 				return fmt.Errorf("HTTPS rule host %q: WEBSOCKET is not available on %s, which the controller manages", rule.Host, host)

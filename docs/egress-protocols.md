@@ -20,7 +20,7 @@ the same commit.
 | WebSocket (HTTP/1.1 upgrade) | Handshake inspected; needs a `WEBSOCKET` rule; then relayed, with limits ([security.md](security.md)) | `websocket_test.go` |
 | WebSocket over HTTP/2 (RFC 8441) | Not offered (extended CONNECT stays off); clients use HTTP/1.1 | `TestConformanceNoHTTP2WebSockets` |
 | HTTP/3 (QUIC) | No route: the sandbox has no UDP way out. The proxy removes `Alt-Svc` from responses, so clients don't try HTTP/3 and wait for the fallback | `TestConformanceAltSvcRemoved` |
-| Plain `http://` | Refused (`405 CONNECT required`) | `TestConformancePlainHTTPRefused` |
+| Plain `http://` | Refused (`405`, `connect-required`) unless a project rule sets `plainHTTP` for that exact host. Then inspected against the same method and path rules, sent to port 80 at public addresses only, never with a credential. Unencrypted to the server ([security.md](security.md#https-enforcement)) | `TestConformancePlainHTTPRefused`, `TestConformancePlainHTTPOptIn` |
 | `h2c` upgrade, `CONNECT` inside a tunnel | Refused | `TestConformanceSmuggling` |
 | HTTP/2 request for another host | Refused when `:authority` differs from the tunnel's host | `TestConformanceHTTP2Authority` |
 | Request smuggling over HTTP/1.1 | Pipelined requests, conflicting or repeated `Content-Length` and `Transfer-Encoding`, bare line feeds, folded headers, absolute-form targets, a mismatched `Host` and encoded dot segments: the server sees at most one request, written afresh by the proxy, and never a second or refused one | `TestConformanceSmuggling` |

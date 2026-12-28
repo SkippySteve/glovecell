@@ -2,7 +2,8 @@
 
 export type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS' | 'WEBSOCKET';
 // source is set only on the deployment's reference rules (reference.ts).
-export interface HTTPSRule { host: string; methods: Method[]; paths: string[]; source?: string }
+// plainHTTP also allows the rule over unencrypted http:// (exact hosts only).
+export interface HTTPSRule { host: string; methods: Method[]; paths: string[]; plainHTTP?: boolean; source?: string }
 export interface ProjectRepository { name: string; host: string; repository: string; public?: boolean }
 // Direct outbound TCP from the project worker to one IPv4 host on the operator's LAN.
 export interface LANHost { address: string; ports: number[]; note?: string; addedBy?: string; addedAt?: string }

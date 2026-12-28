@@ -27,8 +27,8 @@ func (serviceProxy) Check(context.Context, client.Client) error { return nil }
 func (serviceProxy) DNS(context.Context, client.Client, string) (*corev1.PodDNSConfig, error) {
 	return &corev1.PodDNSConfig{Nameservers: []string{"10.96.0.10"}}, nil
 }
-func (serviceProxy) Objects(ns, uid string, hosts []string) []*unstructured.Unstructured {
-	return (network.NetworkPolicy{ClusterCIDRs: []string{"10.0.0.0/8", "fd00::/8"}, EnforcementAcknowledged: true}).Objects(ns, uid, hosts)
+func (serviceProxy) Objects(ns, uid string, hosts, _ []string) []*unstructured.Unstructured {
+	return (network.NetworkPolicy{ClusterCIDRs: []string{"10.0.0.0/8", "fd00::/8"}, EnforcementAcknowledged: true}).Objects(ns, uid, hosts, nil)
 }
 
 func useServiceProxy(r *Reconciler) {

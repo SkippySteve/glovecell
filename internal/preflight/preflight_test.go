@@ -23,7 +23,7 @@ type quietNet struct{ err error }
 func (quietNet) Capabilities() network.Capabilities {
 	return network.Capabilities{BypassPrevention: true}
 }
-func (quietNet) Objects(string, string, []string) []*unstructured.Unstructured {
+func (quietNet) Objects(string, string, []string, []string) []*unstructured.Unstructured {
 	return nil
 }
 func (n quietNet) Check(context.Context, client.Client) error { return n.err }

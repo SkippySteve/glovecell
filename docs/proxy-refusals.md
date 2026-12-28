@@ -53,7 +53,7 @@ table in the same change (`TestRefusalReasonsDocumented` checks it).
 | `malformed-request` | `http_request_error` | 403 | Another host in `Host` or `:authority`, an absolute or percent-encoded target, `CONNECT` inside a tunnel, a protocol switch, or an unreadable `CONNECT` target. |
 | `invalid-headers` | `http_request_error` | 431 | Request headers could not be read or exceed 32 KiB. |
 | `request-too-large` | `http_request_error` | 413 | The request body is over 128 MiB. |
-| `connect-required` | `http_request_error` | 405 | A plain `http://` request or any method but `CONNECT` to the proxy itself. |
+| `connect-required` | `http_request_error` | 405 | A plain `http://` request to a host no `plainHTTP` rule names, or any other method but `CONNECT` to the proxy itself. |
 | `websocket-not-allowed` | `http_request_denied` | 403 | A WebSocket handshake without a `WEBSOCKET` rule, to a host where the proxy adds credentials, or malformed ([security](security.md#https-enforcement)). |
 | `websocket-limit` | `connection_limit_reached` | 503 | The cell already has the maximum number of open WebSockets. |
 | `upstream-declined-upgrade` | `http_upgrade_failed` | 502 | The server did not complete the WebSocket handshake. |
@@ -68,3 +68,4 @@ table in the same change (`TestRefusalReasonsDocumented` checks it).
 | `inspection-unavailable` | `proxy_internal_error` | 503 | The proxy could not set up inspection for the host. |
 | `upstream-unavailable` | `destination_unavailable` | 502 | The server could not be reached or did not answer in time. |
 | `response-not-inspected` | `proxy_internal_error` | 502 | An API provider's response could not be checked for the real key, so it was withheld. |
+| `plain-http-no-credentials` | `http_request_denied` | 403 | A plain `http://` request to a host where the proxy adds credentials, or carrying a cell's provider stand-in token ([security](security.md#https-enforcement)). |

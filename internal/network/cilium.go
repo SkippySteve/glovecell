@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,7 +23,10 @@ type Capabilities struct {
 }
 type Provider interface {
 	Capabilities() Capabilities
-	Objects(namespace, uid string, hosts []string) []*unstructured.Unstructured
+	// Objects builds the cell's policies. hosts are the proxy's HTTPS
+	// destinations; plainHosts, a subset, are also reachable on port 80
+	// (PlainHTTP rules, internal/proxy/plain_http.go).
+	Objects(namespace, uid string, hosts, plainHosts []string) []*unstructured.Unstructured
 	Check(context.Context, client.Client) error
 	DNS(context.Context, client.Client, string) (*corev1.PodDNSConfig, error)
 }
@@ -108,7 +112,7 @@ func (p Cilium) Check(ctx context.Context, c client.Client) error {
 	}
 	return nil // CRD presence is a prerequisite, not proof of dataplane enforcement. Qualification is separate.
 }
-func (c Cilium) Objects(ns, uid string, hosts []string) []*unstructured.Unstructured {
+func (c Cilium) Objects(ns, uid string, hosts, plainHosts []string) []*unstructured.Unstructured {
 	c = c.defaults()
 	domain := c.ClusterDomain
 	port := func(p int) map[string]any { return map[string]any{"port": strconv.Itoa(p), "protocol": "TCP"} }
@@ -142,6 +146,17 @@ func (c Cilium) Objects(ns, uid string, hosts []string) []*unstructured.Unstruct
 		names = append(names, match(h))
 	}
 	proxy := base("proxy", "proxy", map[string]any{"ingress": []any{map[string]any{"fromEndpoints": []any{map[string]any{"matchLabels": map[string]any{"k8s:io.kubernetes.pod.namespace": ns, "projects.agentwork.dev/role": "worker", api.OwnerLabel: uid}}}, "toPorts": []any{map[string]any{"ports": []any{port(3128)}}}}}, "egress": []any{dns(proxyDNS), map[string]any{"toFQDNs": names, "toPorts": []any{map[string]any{"ports": []any{port(443)}}}}}})
+	// Plain HTTP: port 80 to the exact names of PlainHTTP rules, nothing else.
+	plainNames := []any{}
+	for _, h := range plainHosts {
+		if slices.Contains(hosts, h) && !strings.HasPrefix(h, "*.") {
+			plainNames = append(plainNames, match(h))
+		}
+	}
+	if len(plainNames) > 0 {
+		spec := proxy.Object["spec"].(map[string]any)
+		spec["egress"] = append(spec["egress"].([]any), map[string]any{"toFQDNs": plainNames, "toPorts": []any{map[string]any{"ports": []any{port(80)}}}})
+	}
 	if c.Gateway != nil {
 		labels := map[string]any{"k8s:io.kubernetes.pod.namespace": c.Gateway.Namespace}
 		for k, v := range c.Gateway.Selector {

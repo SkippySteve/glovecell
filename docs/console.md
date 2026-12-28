@@ -202,6 +202,14 @@ cannot see the messages that follow, each connection closes after an hour,
 and hosts where the proxy adds a credential (GitHub, model providers) never
 accept them (docs/security.md).
 
+Tick **Also allow plain http:// (unencrypted)** on a destination whose server
+has no `https://` address, such as an old package mirror. The agent then sends
+`http://` requests to the proxy (`http_proxy` is already set), and the same
+methods and paths apply. Anyone on the network path can read and change that
+traffic, so it needs an exact host (no `*.`), cannot allow WEBSOCKET, never
+reaches a private address, and is refused on hosts where the proxy adds a
+credential. Every other host keeps answering `405 CONNECT required`.
+
 A denied host inside a wildcard (the platform's `deny.always` list) stays
 denied. Registry presets expand to download hosts and do not restrict package
 names or versions. Removing every optional rule denies additional HTTPS access.
