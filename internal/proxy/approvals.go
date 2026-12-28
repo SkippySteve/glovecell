@@ -211,7 +211,7 @@ func (s *Server) approvals() *Approvals {
 		return nil
 	}
 	raw, err := s.Approvals()
-	if err != nil {
+	if err != nil || len(raw) > maxApprovalsBytes {
 		return nil
 	}
 	sum := sha256.Sum256(raw)
@@ -229,11 +229,28 @@ func (s *Server) approvals() *Approvals {
 }
 
 // approvable reports whether approvals may admit anything for host at all.
+// Only a canonical name qualifies: the rule matcher ignores case and a
+// trailing dot, the checks below compare names as written, so
+// "api.example.com." must not pass them as a different host.
 func (s *Server) approvable(host string) bool {
-	return !PlatformDenied(s.Config.Platform, host) &&
+	return egressrules.ValidHost(host) == nil &&
+		!PlatformDenied(s.Config.Platform, host) &&
+		!deniedBelow(s.Config.Platform.DenyAlways, host) &&
 		!s.credentialHost(host) &&
 		!slices.Contains(VendorTelemetryHosts(), host) &&
 		!slices.Contains(s.Config.PrivateHosts, host)
+}
+
+// deniedBelow reports whether a denied "*.domain" covers host at any depth.
+// The floor itself matches one label, but an approval wildcard reaches every
+// depth, so approvals treat a denied wildcard as covering everything below.
+func deniedBelow(deny []string, host string) bool {
+	for _, pattern := range deny {
+		if base, ok := strings.CutPrefix(pattern, "*."); ok && strings.HasSuffix(host, "."+base) {
+			return true
+		}
+	}
+	return false
 }
 
 // approvedHost reports whether some approval could admit a request to host.

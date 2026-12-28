@@ -23,7 +23,8 @@ Path patterns use `/`-separated segments. A segment is a literal, may contain
 `*` (any characters inside that one segment), or is `**` (any number of whole
 segments). A pattern whose last segment has a `*` also covers everything below
 it: `/pub/*` matches `/pub/a` and `/pub/a/b/c` but not `/pub`. A pattern with
-no `*` matches exactly that path. Wildcards over a public suffix (`*.co.uk`) or
+no `*` matches exactly that path, ignoring a trailing slash (`/v1/send`
+also matches `/v1/send/`). Wildcards over a public suffix (`*.co.uk`) or
 a shared hosting platform (`*.github.io`, `*.amazonaws.com`, tunnel and
 wildcard-DNS services) are refused, because anyone can create a site there.
 The rules come from `internal/egressrules`, which has no dependency on the
@@ -52,7 +53,10 @@ webhook; an API that needs a sign-in gets a rule.
 - Reach a host where the proxy adds credentials (the Git host, GitHub, model
   providers, API-key providers, the reader), a vendor telemetry host, a host
   on the private-host list, or a host the platform floor denies. A wildcard
-  that covers such a host still skips it.
+  that covers such a host still skips it. A denied `*.domain` counts as
+  covering every depth below it (`a.b.domain` too), and only a host name in
+  canonical form (lower case, no trailing dot) can be approved at all, so
+  `api.example.com.` is not a way around these checks.
 - Allow plain `http://`, a WebSocket, a GitHub repository rule or a
   connection without inspection. Those keep their own rules.
 - Cause a DNS lookup or a certificate for a name they do not cover. The

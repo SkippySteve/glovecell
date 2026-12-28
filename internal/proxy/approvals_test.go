@@ -173,7 +173,7 @@ func TestApprovalsNeverReachProtectedHosts(t *testing.T) {
 		Rules:        fixedRules,
 		PrivateHosts: []string{"intranet.example.com"},
 		Reader:       nil,
-		Platform:     PlatformFloors{DenyAlways: []string{"blocked.example.com"}},
+		Platform:     PlatformFloors{DenyAlways: []string{"blocked.example.com", "*.floor.example.com"}},
 	}
 	c, store := approvalsHarness(t, cfg)
 	var rules []egressrules.Grant
@@ -191,10 +191,21 @@ func TestApprovalsNeverReachProtectedHosts(t *testing.T) {
 		requests = append(requests, ExactRequest(host, req, nil))
 	}
 	store.set(t, Approvals{Revision: 1, Rules: rules, Requests: requests})
+	// A trailing dot or upper case names the same host; a denied wildcard
+	// covers every depth below it, as approval wildcards do.
+	variants := []string{"x.floor.example.com", "a.b.floor.example.com"}
 	for _, host := range protected {
+		variants = append(variants, host, host+".", strings.ToUpper(host))
+	}
+	for _, host := range variants {
 		req, _ := http.NewRequest("GET", "https://"+host+"/", nil)
 		if c.proxy.approvedHost(host) || c.proxy.ruleApproved(host, "GET", "/") || c.proxy.exactApproved(host, req) {
 			t.Errorf("approval admits protected host %s", host)
+		}
+	}
+	for _, target := range []string{"api.anthropic.com.:443", "blocked.example.com.:443", "intranet.example.com.:443", "a.b.floor.example.com:443"} {
+		if status := connectStatus(t, c, target); status != 403 {
+			t.Errorf("CONNECT %s through an approval: %d", target, status)
 		}
 	}
 	if !c.proxy.approvedHost("www.example.com") || !c.proxy.approvedHost("console.anthropic.com") {
