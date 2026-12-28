@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/projects"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -22,6 +24,36 @@ func git(ctx context.Context, args ...string) error {
 	}
 	return nil
 }
+
+// sshForges are hosts whose SSH remotes have an HTTPS twin at the same path.
+// A cell has no SSH route (its proxy takes only CONNECT to HTTPS ports), so a
+// git@host: remote or submodule would fail; rewritten, it goes through the
+// proxy and its rules like any HTTPS fetch. It grants nothing the agent could
+// not already do by typing the HTTPS URL.
+var sshForges = []string{"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"}
+
+// rewriteSSHRemotes adds url.<https>.insteadOf entries for the forges and the
+// project's own Git host. Each value is replaced in place, so a restart does
+// not add duplicates.
+func rewriteSSHRemotes(ctx context.Context, origin string) error {
+	type twin struct{ https, host string }
+	twins := make([]twin, 0, len(sshForges)+1)
+	for _, host := range sshForges {
+		twins = append(twins, twin{"https://" + host + "/", host})
+	}
+	if u, err := url.Parse(origin); err == nil && u.Scheme == "https" && u.User == nil && u.Hostname() != "" && !slices.Contains(sshForges, u.Host) {
+		twins = append(twins, twin{"https://" + u.Host + "/", u.Hostname()})
+	}
+	for _, t := range twins {
+		for _, from := range []string{"git@" + t.host + ":", "ssh://git@" + t.host + "/"} {
+			if err := git(ctx, "config", "--global", "--fixed-value", "--replace-all", "url."+t.https+".insteadOf", from, from); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func Credential() error {
 	// Git invokes helpers for get/store/erase. Secrets are returned only for get.
 	if len(os.Args) > 2 && os.Args[2] != "get" {
@@ -140,6 +172,9 @@ func run(ctx context.Context, workspace, rootsPath, trustPath, origin, branch, u
 		return e
 	}
 	if e = git(ctx, "config", "--global", "http.sslCAInfo", filepath.Join(home, "ca-bundle.crt")); e != nil {
+		return e
+	}
+	if e = rewriteSSHRemotes(ctx, origin); e != nil {
 		return e
 	}
 	target := filepath.Join(workspace, "repo")
