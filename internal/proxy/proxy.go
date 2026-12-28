@@ -253,7 +253,25 @@ func New(c Config, cert, key []byte) (*Server, error) {
 	return s, nil
 }
 
-var deniedPrefixes = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("2001:db8::/32")}
+// deniedPrefixes are special-use ranges (IANA registries) that IsGlobalUnicast
+// still counts as global: shared, benchmarking, documentation and reserved
+// space, and IPv6 forms that carry or translate to an IPv4 address (6to4,
+// Teredo, IPv4-compatible, local-use NAT64), where the real destination is
+// not the address the proxy checked.
+var deniedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"), netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("2001:2::/48"), netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"), netip.MustParsePrefix("5f00::/16"), netip.MustParsePrefix("fec0::/10"),
+}
+
+// nat64 is the well-known NAT64 prefix (RFC 6052): the last 32 bits are the
+// IPv4 address the translator reaches, so that address is what gets checked.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
 
 func PublicIP(ip net.IP) bool {
 	a, ok := netip.AddrFromSlice(ip)
@@ -261,6 +279,10 @@ func PublicIP(ip net.IP) bool {
 		return false
 	}
 	a = a.Unmap()
+	if nat64.Contains(a) {
+		b := a.As16()
+		a = netip.AddrFrom4([4]byte(b[12:]))
+	}
 	if !a.IsGlobalUnicast() || a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() {
 		return false
 	}
@@ -572,6 +594,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeRefusal(conn, 403, "request denied", reasonMalformed)
 			return
 		}
+		if s.requestOverrideRefused(host, req) {
+			traceRequestStatus(host, req, 403)
+			req.Body.Close()
+			countRequest(r.Context(), "request_denied", 403)
+			writeRefusal(conn, 403, "request denied", reasonOverride)
+			return
+		}
 		if req.ContentLength > 128<<20 {
 			req.Body.Close()
 			countRequest(r.Context(), "too_large", 413)
@@ -715,6 +744,12 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 				traceRequestStatus(host, req, 403)
 				countRequest(ctx, "request_denied", 403)
 				httpRefusal(w, http.StatusForbidden, "request denied", reasonMalformed)
+				return
+			}
+			if s.requestOverrideRefused(host, req) {
+				traceRequestStatus(host, req, 403)
+				countRequest(ctx, "request_denied", 403)
+				httpRefusal(w, http.StatusForbidden, "request denied", reasonOverride)
 				return
 			}
 			if req.ContentLength > 128<<20 {
