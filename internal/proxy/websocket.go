@@ -111,7 +111,7 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 	if s.webSocketRefused(host, req) {
 		traceRequestStatus(host, req, 403)
 		countRequest(ctx, "websocket_denied", 403)
-		writeError(conn, 403, "request denied")
+		writeRefusal(conn, 403, "request denied", reasonWebSocket)
 		return
 	}
 	select {
@@ -119,7 +119,7 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 		defer func() { <-s.webSockets }()
 	default:
 		countRequest(ctx, "websocket_busy", 503)
-		writeError(conn, 503, "too many WebSockets")
+		writeRefusal(conn, 503, "too many WebSockets", reasonWebSocketLimit)
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.webSocketLifetime)
@@ -132,11 +132,11 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 	dropHopHeaders(req.Header)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
-	res, err := s.roundTrip(req.WithContext(ctx))
+	res, err := s.roundTrip(req.WithContext(ctx), false)
 	if err != nil {
 		slog.Warn("proxy upstream request failed", "failure_kind", failureKind(err))
 		countRequest(ctx, "upstream_error", 502)
-		writeError(conn, 502, "upstream unavailable")
+		writeRefusal(conn, 502, "upstream unavailable", reasonUpstream)
 		return
 	}
 	defer res.Body.Close()
@@ -147,13 +147,13 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 		// ordinary two-minute cap rather than the WebSocket lifetime.
 		if !Allowed(s.Config, host, http.MethodGet, req.URL.Path) {
 			countRequest(ctx, "websocket_declined", 502)
-			writeError(conn, 502, "upstream declined the WebSocket upgrade")
+			writeRefusal(conn, 502, "upstream declined the WebSocket upgrade", reasonUpgradeFailed)
 			return
 		}
 		countRequest(ctx, "forwarded", res.StatusCode)
 		capped := time.AfterFunc(2*time.Minute, func() { res.Body.Close(); conn.Close() })
 		defer capped.Stop()
-		dropHopHeaders(res.Header)
+		dropResponseHopHeaders(res.Header)
 		res.Close = true
 		_ = res.Write(conn)
 		return
@@ -162,11 +162,11 @@ func (s *Server) serveWebSocket(ctx context.Context, conn net.Conn, raw net.Conn
 	accept := res.Header.Values("Sec-WebSocket-Accept")
 	if !ok || !strings.EqualFold(res.Header.Get("Upgrade"), "websocket") || len(accept) != 1 || accept[0] != webSocketAccept(req.Header.Get("Sec-WebSocket-Key")) {
 		countRequest(ctx, "upstream_error", 502)
-		writeError(conn, 502, "upstream did not complete the WebSocket handshake")
+		writeRefusal(conn, 502, "upstream did not complete the WebSocket handshake", reasonUpgradeFailed)
 		return
 	}
 	header := res.Header.Clone()
-	dropHopHeaders(header)
+	dropResponseHopHeaders(header)
 	header.Set("Connection", "Upgrade")
 	header.Set("Upgrade", "websocket")
 	out := bufio.NewWriter(conn)

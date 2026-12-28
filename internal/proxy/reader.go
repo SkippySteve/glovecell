@@ -27,12 +27,18 @@ func (r *ReaderRoute) Validate() error {
 	}
 	return nil
 }
-func (s *Server) roundTrip(req *http.Request) (*http.Response, error) {
+
+// roundTrip sends an inspected request upstream. http2 is true for requests
+// that reached the proxy over HTTP/2 (upstreamHTTP2).
+func (s *Server) roundTrip(req *http.Request, http2 bool) (*http.Response, error) {
 	if !s.runtimeReady() {
 		return nil, errors.New("proxy recovery required")
 	}
 	route := s.Config.Reader
 	if route == nil || req.URL.Hostname() != route.Host {
+		if http2 {
+			return s.upstreamHTTP2().RoundTrip(req)
+		}
 		return s.Transport.RoundTrip(req)
 	}
 	if (req.Method != "GET" && req.Method != "HEAD" && req.Method != "POST") || !(strings.HasPrefix(req.URL.Path, "/k8s/") || req.URL.Path == "/mcp") {

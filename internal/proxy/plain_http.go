@@ -95,6 +95,34 @@ func plainRefused(r *http.Request) bool {
 	return r.Header.Get("Upgrade") != "" || r.Method == "CONNECT"
 }
 
+// plainRefusal names why PlainAllowed refused a request, reading only the
+// project's PlainHTTP rules (the host has one, or servePlain is not reached).
+func (s *Server) plainRefusal(host string, r *http.Request) string {
+	path := r.URL.Path
+	switch {
+	case PlatformDenied(s.Config.Platform, host):
+		return reasonPlatformDenied
+	case !pathSafe(path):
+		return reasonUnsafePath
+	case vendorTelemetryEndpoint(host, path):
+		return reasonTelemetryOff
+	}
+	hostRule := false
+	for _, rule := range s.Config.Rules {
+		if !rule.PlainHTTP || rule.Source != "" || rule.Host != host {
+			continue
+		}
+		hostRule = true
+		if slices.Contains(rule.Methods, r.Method) {
+			return reasonPath
+		}
+	}
+	if hostRule {
+		return reasonMethod
+	}
+	return reasonNoRule
+}
+
 // dialPlain dials port 80 at public addresses only.
 func (s *Server) dialPlain(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, e := net.SplitHostPort(address)
@@ -126,20 +154,26 @@ func (s *Server) servePlain(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if plainRefused(r) {
 		countRequest(ctx, "bad_request", 403)
-		http.Error(w, "request denied", http.StatusForbidden)
+		httpRefusal(w, http.StatusForbidden, "request denied", reasonMalformed)
 		return
 	}
 	host := r.URL.Hostname()
 	traceRequestRoute(host, r)
-	if s.credentialHost(host) || carriesCellToken(r) || !PlainAllowed(s.Config, host, r.Method, r.URL.Path) {
+	if s.credentialHost(host) || carriesCellToken(r) {
 		traceRequestStatus(host, r, 403)
 		countRequest(ctx, "request_denied", 403)
-		http.Error(w, "request denied", http.StatusForbidden)
+		httpRefusal(w, http.StatusForbidden, "request denied", reasonPlainCredentials)
+		return
+	}
+	if !PlainAllowed(s.Config, host, r.Method, r.URL.Path) {
+		traceRequestStatus(host, r, 403)
+		countRequest(ctx, "request_denied", 403)
+		httpRefusal(w, http.StatusForbidden, "request denied", s.plainRefusal(host, r))
 		return
 	}
 	if r.ContentLength > 128<<20 {
 		countRequest(ctx, "too_large", 413)
-		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		httpRefusal(w, http.StatusRequestEntityTooLarge, "request too large", reasonTooLarge)
 		return
 	}
 	select {
@@ -147,7 +181,7 @@ func (s *Server) servePlain(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-s.slots }()
 	default:
 		countRequest(ctx, "busy", 503)
-		http.Error(w, "proxy busy", 503)
+		httpRefusal(w, http.StatusServiceUnavailable, "proxy busy", reasonBusy)
 		return
 	}
 	forward := r.Clone(ctx)
@@ -163,7 +197,7 @@ func (s *Server) servePlain(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		slog.Warn("proxy plain HTTP request failed", "failure_kind", failureKind(e))
 		countRequest(ctx, "upstream_error", 502)
-		http.Error(w, "upstream unavailable", http.StatusBadGateway)
+		httpRefusal(w, http.StatusBadGateway, "upstream unavailable", reasonUpstream)
 		return
 	}
 	defer res.Body.Close()

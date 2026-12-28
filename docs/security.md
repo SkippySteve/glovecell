@@ -82,7 +82,9 @@ Cilium restricts workers to their proxy and necessary DNS resolution. The proxy 
 
 Project pods use an explicit CoreDNS service rather than inheriting the node-local resolver. This keeps their resolver selection consistent with endpoint-scoped DNS policy. Node-local interception and service routing still require dataplane qualification. The controller rejects unsupported resolver settings and does not grant unrestricted host DNS access.
 
-The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and HTTP/1.1 are both inspected with the same host, method and path rules. It rejects escaped paths, alternate authorities, protocol upgrades (except opted-in WebSockets, below) and requests larger than 128 MiB. Certificate-pinned clients are not supported. There is no opaque tunnel fallback for anything else.
+The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and HTTP/1.1 are both inspected with the same host, method and path rules. A request that arrives over HTTP/2 goes upstream over HTTP/2 when the server offers it, so gRPC works; one that arrives over HTTP/1.1 stays HTTP/1.1. [egress-protocols.md](egress-protocols.md) lists every protocol and its test. It rejects escaped paths, alternate authorities, protocol upgrades (except opted-in WebSockets, below) and requests larger than 128 MiB. Certificate-pinned clients are not supported. There is no opaque tunnel fallback for anything else.
+
+Every refusal the proxy writes names its reason in a `Proxy-Status` header and a two-line body, so an agent can tell a missing rule from a malformed request or a busy proxy. It never echoes the request or lists rules. The codes are in [proxy refusals](proxy-refusals.md).
 
 WebSockets are the one exception to per-request inspection, and only where a project rule opts in with the `WEBSOCKET` method; `GET` never implies it. The proxy checks the HTTP/1.1 handshake like any request (host, path, authority, no escapes or dot segments, a well-formed RFC 6455 key, no body) and then relays the upgraded stream both ways without reading it. That stream is a long-lived two-way channel to an allowed host: anything the agent could send in a request body it can send there. The proxy does not log the stream: it counts upgrades in its request metric (no host or path), and the per-request route trace, when an operator turns it on, shows the handshake only. To bound it, the proxy:
 
@@ -92,6 +94,8 @@ WebSockets are the one exception to per-request inspection, and only where a pro
 - does not advertise HTTP/2 WebSockets (RFC 8441), so clients use HTTP/1.1, the only path with this gate. Browsers and the common libraries offer HTTP/1.1 for WebSockets; a client that offers only `h2` cannot upgrade.
 
 The console refuses `WEBSOCKET` on a host the controller manages (Git, GitHub, model providers, the reader) when the rule is saved.
+
+Cells have no SSH route. So that `git@github.com:team/app.git` remotes and submodules still work, the clone step sets Git `insteadOf` rewrites from the SSH form to the HTTPS twin for GitHub, GitLab, Bitbucket, Codeberg and the project's own Git host (`git@host:` and `ssh://git@host/`; an SSH URL with its own port is left alone). The rewritten fetch goes through the proxy and its rules like any HTTPS request, so it allows nothing the agent could not already reach by typing the HTTPS URL.
 
 Plain `http://` is refused (`405`) unless a project rule opts in with `plainHTTP: true`. That traffic is unencrypted between the proxy and the server, so anyone on the path can read and change both the request and the response, and nothing proves the response came from the real host. To keep that opening narrow:
 

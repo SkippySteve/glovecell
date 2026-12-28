@@ -73,7 +73,7 @@ func plainProxy(t *testing.T, cfg Config) (*url.URL, *plainUpstream) {
 func TestPlainHTTPRules(t *testing.T) {
 	proxyURL, log := plainProxy(t, plainConfig())
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
-	do := func(method, target string, header http.Header) (int, string) {
+	send := func(method, target string, header http.Header) *http.Response {
 		t.Helper()
 		req, _ := http.NewRequest(method, target, nil)
 		for k, v := range header {
@@ -83,6 +83,11 @@ func TestPlainHTTPRules(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, target, err)
 		}
+		return res
+	}
+	do := func(method, target string, header http.Header) (int, string) {
+		t.Helper()
+		res := send(method, target, header)
 		body, _ := io.ReadAll(res.Body)
 		res.Body.Close()
 		return res.StatusCode, string(body)
@@ -91,25 +96,29 @@ func TestPlainHTTPRules(t *testing.T) {
 		method, target string
 		header         http.Header
 		status         int
+		reason         string
 	}{
-		{"GET", "http://deb.example.org/debian/dists/stable/Release", http.Header{"Proxy-Authorization": {"Basic eDp5"}, "Proxy-Connection": {"keep-alive"}}, 200},
-		{"HEAD", "http://deb.example.org/debian/pool/a.deb", nil, 200},
+		{"GET", "http://deb.example.org/debian/dists/stable/Release", http.Header{"Proxy-Authorization": {"Basic eDp5"}, "Proxy-Connection": {"keep-alive"}}, 200, ""},
+		{"HEAD", "http://deb.example.org/debian/pool/a.deb", nil, 200, ""},
 		// The HTTPS-only rule for this host does not carry over to http://.
-		{"POST", "http://deb.example.org/debian/upload", nil, 403},
-		{"GET", "http://deb.example.org/private/", nil, 403},
-		{"GET", "http://deb.example.org/debian/../private/", nil, 403},
-		{"GET", "http://deb.example.org/debian/%2e%2e/private/", nil, 403},
-		{"GET", "http://deb.example.org:8080/debian/", nil, 403},
-		{"GET", "http://deb.example.org/debian/", http.Header{"Upgrade": {"websocket"}, "Connection": {"Upgrade"}}, 403},
-		{"GET", "http://deb.example.org/debian/", http.Header{"Authorization": {"Bearer " + apiproviders.CellTokenPrefix + "x"}}, 403},
+		{"POST", "http://deb.example.org/debian/upload", nil, 403, reasonMethod},
+		{"GET", "http://deb.example.org/private/", nil, 403, reasonPath},
+		{"GET", "http://deb.example.org/debian/../private/", nil, 403, reasonUnsafePath},
+		{"GET", "http://deb.example.org/debian/%2e%2e/private/", nil, 403, reasonMalformed},
+		{"GET", "http://deb.example.org:8080/debian/", nil, 403, reasonMalformed},
+		{"GET", "http://deb.example.org/debian/", http.Header{"Upgrade": {"websocket"}, "Connection": {"Upgrade"}}, 403, reasonMalformed},
+		{"GET", "http://deb.example.org/debian/", http.Header{"Authorization": {"Bearer " + apiproviders.CellTokenPrefix + "x"}}, 403, reasonPlainCredentials},
 		// A host where the proxy adds credentials never gets plain HTTP, rule or not.
-		{"GET", "http://github.com/", nil, 403},
+		{"GET", "http://github.com/", nil, 403, reasonPlainCredentials},
 		// Hosts without a PlainHTTP rule keep "CONNECT required".
-		{"GET", "http://api.example.com/", nil, 405},
-		{"GET", "http://unknown.example.net/", nil, 405},
+		{"GET", "http://api.example.com/", nil, 405, reasonConnect},
+		{"GET", "http://unknown.example.net/", nil, 405, reasonConnect},
 	} {
-		if got, body := do(c.method, c.target, c.header); got != c.status {
-			t.Errorf("%s %s: %d %q, want %d", c.method, c.target, got, body, c.status)
+		name := c.method + " " + c.target
+		if c.reason != "" {
+			checkRefusal(t, name, send(c.method, c.target, c.header), c.status, refusalKinds[c.reason].proxyError, c.reason)
+		} else if got, body := do(c.method, c.target, c.header); got != c.status {
+			t.Errorf("%s: %d %q, want %d", name, got, body, c.status)
 		}
 	}
 	seen := log.requests()
