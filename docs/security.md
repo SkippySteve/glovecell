@@ -106,6 +106,8 @@ Plain `http://` is refused (`405`) unless a project rule opts in with `plainHTTP
 - it dials port 80 at public addresses only, one request per connection, with the 128 MiB and two-minute limits of HTTPS requests;
 - Cilium opens port 80 from the proxy to the opted-in names only. The `network-policy` provider cannot match names, so a project with any plain rule gets TCP 80 to the same public ranges as 443, and the proxy remains the check on the host.
 
+Approvals are rules and exact requests a person adds after the fact, read from a separate document on every request ([proxy approvals](proxy-approvals.md)). They are off unless the proxy's policy turns them on. They never reach a host where the proxy adds credentials, a vendor telemetry host, a private-host exception or a host the platform floor denies, and they never allow plain `http://`, WebSockets or an uninspected connection. A request admitted by an exact approval must match its query, body and forwarded headers byte for byte, and goes out with only a fixed set of headers and no trailers, so an approved request cannot carry new data in a header.
+
 Request bodies are forwarded, not classified or filtered. Allowed API requests, Git pushes and other permitted writes can carry source code or secrets. HTTPS filtering does not provide a source-code confidentiality guarantee. Telemetry endpoints are also possible outbound data channels.
 
 Policy creation and a Cilium CRD check do not prove enforcement. Broad cluster policies, host networking, node-local DNS and runtime differences must be checked in an actual cluster. Creating a pod before network enforcement is ready must not allow unfiltered bootstrap traffic. The release qualification requires an independent bypass test.

@@ -47,6 +47,9 @@ type Config struct {
 	// Platform floors (APC #106). Empty is inert; deny wins over allow and
 	// over project rules. Ports empty keeps today's 443-only dial.
 	Platform PlatformFloors `json:"platform,omitempty"`
+	// Approvals turns on the approvals document (approvals.go): broad rules
+	// and exact approvals a person added on top of Rules.
+	Approvals bool `json:"approvals,omitempty"`
 }
 
 var dnsHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
@@ -210,6 +213,11 @@ type Server struct {
 	// access lease (github_broker.go). Nil or empty policy: brokering off.
 	GitHubPolicy func() ([]byte, error)
 	GitHubAccess func() ([]byte, error)
+	// Approvals returns the approvals document (approvals.go). Used only when
+	// Config.Approvals is set.
+	Approvals    func() ([]byte, error)
+	approvalsSum [32]byte
+	approvalsDoc *Approvals
 	// Audit receives GitHub audit records; nil uses the default logger.
 	Audit *slog.Logger
 	// GrantTransport carries one-time download grants (download_grants.go).
@@ -468,7 +476,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpRefusal(w, 403, "destination denied", s.connectRefusal(host, port, e))
 		return
 	}
-	if !PlatformAllowed(s.Config.Platform, host) && !s.inRules(host) && !s.grants.hostLive(host) && s.brokeredProvider(host) == "" && !s.githubHostLive(host) && !s.apiProviderHost(host) {
+	if !PlatformAllowed(s.Config.Platform, host) && !s.inRules(host) && !s.grants.hostLive(host) && s.brokeredProvider(host) == "" && !s.githubHostLive(host) && !s.apiProviderHost(host) && !s.approvedHost(host) {
 		countRequest(r.Context(), "destination_denied", 403)
 		httpRefusal(w, 403, "destination denied", s.connectRefusal(host, port, e))
 		return
@@ -589,7 +597,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refused.writeTo(conn)
 			return
 		}
-		if call == nil && s.requestDenied(host, req) {
+		// A request the rules refuse may still match an exact approval.
+		denied := call == nil && s.requestDenied(host, req)
+		exact := denied && s.exactApproved(host, req)
+		if denied && !exact {
 			traceRequestStatus(host, req, 403)
 			req.Body.Close()
 			countRequest(r.Context(), "request_denied", 403)
@@ -604,6 +615,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var apiKey []byte
 		if call != nil {
 			call.inject(req)
+		} else if exact {
+			keepExactHeaders(req)
 		} else {
 			if s.providerAuthorization(req) != nil {
 				traceRequestStatus(host, req, 403)
@@ -678,7 +691,7 @@ func (s *Server) requestDenied(host string, req *http.Request) bool {
 	if PlatformDenied(s.Config.Platform, host) {
 		return true
 	}
-	return !Allowed(s.Config, host, req.Method, req.URL.Path) && !s.brokeredAllowed(host, req.Method, req.URL.Path) && !s.apiProviderAllowed(host, req.Method, req.URL.Path)
+	return !Allowed(s.Config, host, req.Method, req.URL.Path) && !s.brokeredAllowed(host, req.Method, req.URL.Path) && !s.apiProviderAllowed(host, req.Method, req.URL.Path) && !s.ruleApproved(host, req.Method, req.URL.Path)
 }
 
 // requestMalformed rejects alternate authorities, absolute targets, escaped
@@ -730,7 +743,9 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 				refused.writeHTTP(w)
 				return
 			}
-			if call == nil && s.requestDenied(host, req) {
+			denied := call == nil && s.requestDenied(host, req)
+			exact := denied && s.exactApproved(host, req)
+			if denied && !exact {
 				traceRequestStatus(host, req, 403)
 				countRequest(ctx, "request_denied", 403)
 				httpRefusal(w, http.StatusForbidden, "request denied", s.requestRefusal(host, req))
@@ -742,12 +757,14 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 			forward.URL.Host = host
 			forward.Host = host
 			dropHopHeaders(forward.Header)
-			if keepsTrailers(req.Header) {
+			if keepsTrailers(req.Header) && !exact {
 				forward.Header.Set("Te", "trailers")
 			}
 			var apiKey []byte
 			if call != nil {
 				call.inject(forward)
+			} else if exact {
+				keepExactHeaders(forward)
 			} else {
 				if s.providerAuthorization(forward) != nil {
 					traceRequestStatus(host, req, 403)
@@ -861,6 +878,7 @@ func Run(ctx context.Context) error {
 	s.APIKey = gatewayAPIKey
 	s.GitHubPolicy = gatewayFile(GitHubPolicyKey)
 	s.GitHubAccess = gatewayFile(GitHubAccessKey)
+	s.Approvals = gatewayFile(ApprovalsKey)
 	guardMode := os.Getenv("APC_PROXY_RUNTIME_GUARD")
 	if guardMode != "" && guardMode != "false" && guardMode != "true" {
 		return errors.New("invalid proxy runtime guard setting")

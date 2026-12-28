@@ -70,7 +70,7 @@ func TestRuntimeHealthPinnedInputsQuarantineUntilPodReplacement(t *testing.T) {
 }
 
 func TestRuntimeHealthOptionalInputsNeverWidenOnLoss(t *testing.T) {
-	for key, valid := range map[string]string{"provider-access": "{}", BrokeredProviderKey: "grok", GitHubPolicyKey: "", GitHubAccessKey: `{"enabled":false}`, "github-token": "test-token", "muse-subscription-key": "test-key"} {
+	for key, valid := range map[string]string{"provider-access": "{}", BrokeredProviderKey: "grok", GitHubPolicyKey: "", GitHubAccessKey: `{"enabled":false}`, "github-token": "test-token", "muse-subscription-key": "test-key", ApprovalsKey: `{"revision":1}`} {
 		t.Run(key, func(t *testing.T) {
 			h, _, tls, _ := healthFixture(t)
 			if !h.check() {
@@ -96,7 +96,7 @@ func TestRuntimeHealthOptionalInputsNeverWidenOnLoss(t *testing.T) {
 }
 
 func TestRuntimeHealthInvalidInputsDenyWithoutCredentialLeak(t *testing.T) {
-	for _, key := range []string{"provider-access", BrokeredProviderKey, GitHubPolicyKey, GitHubAccessKey, "github-token", "muse-subscription-key"} {
+	for _, key := range []string{"provider-access", BrokeredProviderKey, GitHubPolicyKey, GitHubAccessKey, "github-token", "muse-subscription-key", ApprovalsKey} {
 		t.Run(key, func(t *testing.T) {
 			h, _, tls, _ := healthFixture(t)
 			raw := []byte("invalid-secret\x00")

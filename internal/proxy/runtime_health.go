@@ -140,7 +140,7 @@ func (h *runtimeHealth) check() bool {
 			return false
 		}
 	}
-	for _, key := range []string{"provider-access", BrokeredProviderKey, GitHubPolicyKey, GitHubAccessKey, "github-token", "muse-subscription-key", apiproviders.DocumentKey} {
+	for _, key := range []string{"provider-access", BrokeredProviderKey, GitHubPolicyKey, GitHubAccessKey, "github-token", "muse-subscription-key", apiproviders.DocumentKey, ApprovalsKey} {
 		raw, err := os.ReadFile(filepath.Join(h.dir, key))
 		if errors.Is(err, os.ErrNotExist) && !h.seen[key] {
 			continue
@@ -169,6 +169,8 @@ func (h *runtimeHealth) check() bool {
 			_, err = ParseGitHubLease(raw)
 		case apiproviders.DocumentKey:
 			_, err = apiproviders.ParseGateway(raw)
+		case ApprovalsKey:
+			_, err = ParseApprovals(raw)
 		default:
 			err = credentials.Usable(raw)
 		}
@@ -240,5 +242,8 @@ func (h *runtimeHealth) requireConfiguredInputs(c Config) {
 	}
 	if len(c.PrivateGitHubRepositories) > 0 {
 		h.seen["github-token"] = true
+	}
+	if c.Approvals {
+		h.seen[ApprovalsKey] = true
 	}
 }
