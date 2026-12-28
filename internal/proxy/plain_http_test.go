@@ -150,6 +150,12 @@ func TestPlainHTTPRawTargets(t *testing.T) {
 	if got := send("GET http://user@deb.example.org/debian/ HTTP/1.1\r\nHost: deb.example.org\r\n\r\n"); got != 403 {
 		t.Errorf("user info: status %d", got)
 	}
+	if got := send("GET http://Deb.example.org/debian/ HTTP/1.1\r\nHost: Deb.example.org\r\n\r\n"); got != 405 {
+		t.Errorf("upper-case host: status %d", got)
+	}
+	if got := send("CONNECT deb.example.org:80 HTTP/1.1\r\nHost: deb.example.org:80\r\n\r\n"); got != 403 {
+		t.Errorf("CONNECT to port 80: status %d", got)
+	}
 	if n := len(log.requests()); n != 0 {
 		t.Fatalf("upstream saw %d requests after a refusal", n)
 	}

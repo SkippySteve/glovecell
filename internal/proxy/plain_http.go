@@ -78,8 +78,9 @@ func PlainHosts(rules []api.HTTPSRule) []string {
 }
 
 // plainRefused is the check before any policy: an absolute http:// target on
-// port 80, a lowercase host, no user info, no escapes, no upgrade, and a Host
-// header naming the same host.
+// port 80, a lowercase host, no user info, no escapes and no upgrade. For an
+// absolute target net/http sets r.Host from the URL and ignores the Host
+// header, so the r.Host comparison only guards against that changing.
 func plainRefused(r *http.Request) bool {
 	u := r.URL
 	if u.Scheme != "http" || u.User != nil || u.Hostname() == "" || u.Hostname() != strings.ToLower(u.Hostname()) {
