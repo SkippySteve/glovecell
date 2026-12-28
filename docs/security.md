@@ -84,6 +84,8 @@ Project pods use an explicit CoreDNS service rather than inheriting the node-loc
 
 The current implementation supports CONNECT on port 443. Negotiated HTTP/2 and HTTP/1.1 are both inspected with the same host, method and path rules. It rejects escaped paths, alternate authorities, protocol upgrades (except opted-in WebSockets, below) and requests larger than 128 MiB. Certificate-pinned clients are not supported. There is no opaque tunnel fallback for anything else.
 
+Every refusal the proxy writes names its reason in a `Proxy-Status` header and a two-line body, so an agent can tell a missing rule from a malformed request or a busy proxy. It never echoes the request or lists rules. The codes are in [proxy refusals](proxy-refusals.md).
+
 WebSockets are the one exception to per-request inspection, and only where a project rule opts in with the `WEBSOCKET` method; `GET` never implies it. The proxy checks the HTTP/1.1 handshake like any request (host, path, authority, no escapes or dot segments, a well-formed RFC 6455 key, no body) and then relays the upgraded stream both ways without reading it. That stream is a long-lived two-way channel to an allowed host: anything the agent could send in a request body it can send there. The proxy does not log the stream: it counts upgrades in its request metric (no host or path), and the per-request route trace, when an operator turns it on, shows the handshake only. To bound it, the proxy:
 
 - never adds a credential to a WebSocket: GitHub, brokered and API-key provider hosts, Muse and the reader refuse upgrades even with a rule, vendor telemetry endpoints stay POST-only, and a handshake carrying an API-provider stand-in token is refused;
