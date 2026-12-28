@@ -171,6 +171,12 @@ func (s *Server) servePlain(w http.ResponseWriter, r *http.Request) {
 		httpRefusal(w, http.StatusForbidden, "request denied", s.plainRefusal(host, r))
 		return
 	}
+	if overrideRefused(r, func(method string) bool { return PlainAllowed(s.Config, host, method, r.URL.Path) }) {
+		traceRequestStatus(host, r, 403)
+		countRequest(ctx, "request_denied", 403)
+		httpRefusal(w, http.StatusForbidden, "request denied", reasonOverride)
+		return
+	}
 	if r.ContentLength > 128<<20 {
 		countRequest(ctx, "too_large", 413)
 		httpRefusal(w, http.StatusRequestEntityTooLarge, "request too large", reasonTooLarge)

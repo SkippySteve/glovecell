@@ -69,3 +69,4 @@ table in the same change (`TestRefusalReasonsDocumented` checks it).
 | `upstream-unavailable` | `destination_unavailable` | 502 | The server could not be reached or did not answer in time. |
 | `response-not-inspected` | `proxy_internal_error` | 502 | An API provider's response could not be checked for the real key, so it was withheld. |
 | `plain-http-no-credentials` | `http_request_denied` | 403 | A plain `http://` request to a host where the proxy adds credentials, or carrying a cell's provider stand-in token ([security](security.md#https-enforcement)). |
+| `override-header-not-allowed` | `http_request_denied` | 403 | The request carries `X-Original-URL` or `X-Rewrite-URL`, or a method override (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`) that is not one method the rules also allow on that path ([security](security.md#https-enforcement)). |

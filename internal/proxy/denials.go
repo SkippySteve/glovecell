@@ -45,6 +45,7 @@ const (
 	reasonUpstream            = "upstream-unavailable"
 	reasonResponseUninspected = "response-not-inspected"
 	reasonPlainCredentials    = "plain-http-no-credentials"
+	reasonOverride            = "override-header-not-allowed"
 )
 
 type refusalKind struct {
@@ -83,6 +84,7 @@ var refusalKinds = map[string]refusalKind{
 	reasonUpstream:            {"destination_unavailable", "The server could not be reached or did not answer in time."},
 	reasonResponseUninspected: {"proxy_internal_error", "The provider's response could not be checked, so it was withheld."},
 	reasonPlainCredentials:    {"http_request_denied", "Credentials never travel over plain http://, and hosts where the proxy adds them take https:// only. Use https://."},
+	reasonOverride:            {"http_request_denied", "The request carries a header that makes some servers use another method (X-HTTP-Method-Override and similar) or another path (X-Original-URL, X-Rewrite-URL). Path headers are never allowed, and a method header only when the rules also allow that method here. Put the real method and path in the request line."},
 }
 
 // refusalHeader sets the Proxy-Status header and content type on h.

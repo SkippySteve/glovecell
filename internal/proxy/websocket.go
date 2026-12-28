@@ -88,7 +88,7 @@ func (s *Server) credentialHost(host string) bool {
 }
 
 func (s *Server) webSocketRefused(host string, req *http.Request) bool {
-	return !webSocketHandshake(req) || targetMalformed(host, req) || s.credentialHost(host) || !WebSocketAllowed(s.Config, host, req.URL.Path) || carriesCellToken(req)
+	return !webSocketHandshake(req) || targetMalformed(host, req) || s.credentialHost(host) || !WebSocketAllowed(s.Config, host, req.URL.Path) || carriesCellToken(req) || hasOverride(req)
 }
 
 // carriesCellToken: an API-provider stand-in never leaves the proxy, even to
