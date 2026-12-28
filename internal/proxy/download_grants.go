@@ -307,7 +307,7 @@ func (s *Server) serveGrant(parent context.Context, conn net.Conn, raw net.Conn,
 	if err != nil {
 		result = GrantStatus{Method: method, ContentLength: -1, Failure: "upstream " + failureKind(err)}
 		record()
-		writeError(conn, 502, "upstream unavailable")
+		writeRefusal(conn, 502, "upstream unavailable", reasonUpstream)
 		return
 	}
 	defer res.Body.Close()
@@ -322,7 +322,7 @@ func (s *Server) serveGrant(parent context.Context, conn net.Conn, raw net.Conn,
 	if res.ContentLength > e.MaxBytes {
 		result.Failure = "size limit"
 		record()
-		writeError(conn, http.StatusRequestEntityTooLarge, "download exceeds its size limit")
+		writeRefusal(conn, http.StatusRequestEntityTooLarge, "download exceeds its size limit", reasonDownloadSize)
 		return
 	}
 	body := &capped{r: res.Body, max: e.MaxBytes}

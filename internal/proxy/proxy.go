@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -440,23 +439,23 @@ func failureKind(err error) string {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.runtimeReady() {
 		countRequest(r.Context(), "recovery", 503)
-		http.Error(w, "proxy recovery required", 503)
+		httpRefusal(w, 503, "proxy recovery required", reasonRecovery)
 		return
 	}
 	if r.Method != "CONNECT" {
 		countRequest(r.Context(), "bad_request", 405)
-		http.Error(w, "CONNECT required", 405)
+		httpRefusal(w, 405, "CONNECT required", reasonConnect)
 		return
 	}
 	host, port, e := net.SplitHostPort(r.Host)
 	if e != nil || !PlatformPortAllowed(s.Config.Platform, port) || host != strings.ToLower(host) || PlatformDenied(s.Config.Platform, host) {
 		countRequest(r.Context(), "destination_denied", 403)
-		http.Error(w, "destination denied", 403)
+		httpRefusal(w, 403, "destination denied", s.connectRefusal(host, port, e))
 		return
 	}
 	if !PlatformAllowed(s.Config.Platform, host) && !s.inRules(host) && !s.grants.hostLive(host) && s.brokeredProvider(host) == "" && !s.githubHostLive(host) && !s.apiProviderHost(host) {
 		countRequest(r.Context(), "destination_denied", 403)
-		http.Error(w, "destination denied", 403)
+		httpRefusal(w, 403, "destination denied", s.connectRefusal(host, port, e))
 		return
 	}
 	select {
@@ -467,19 +466,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slog.Info("operator proxy capacity diagnostic", "active_tunnels", len(s.slots))
 		}
 		countRequest(r.Context(), "busy", 503)
-		http.Error(w, "proxy busy", 503)
+		httpRefusal(w, 503, "proxy busy", reasonBusy)
 		return
 	}
 	cert, e := s.certificate(host)
 	if e != nil {
 		countRequest(r.Context(), "inspection_unavailable", 503)
-		http.Error(w, "inspection unavailable", 503)
+		httpRefusal(w, 503, "inspection unavailable", reasonInspection)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		countRequest(r.Context(), "inspection_unavailable", 503)
-		http.Error(w, "inspection unavailable", 503)
+		httpRefusal(w, 503, "inspection unavailable", reasonInspection)
 		return
 	}
 	raw, rw, e := hj.Hijack()
@@ -523,7 +522,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req, e := readRequest(reader)
 		if e != nil {
 			countRequest(r.Context(), "bad_request", 431)
-			writeError(conn, 431, "invalid or oversized request headers")
+			writeRefusal(conn, 431, "invalid or oversized request headers", reasonHeaders)
 			return
 		}
 		req = req.WithContext(tunnelCtx)
@@ -536,7 +535,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if grant == nil {
 				slog.Warn("download grant refused", "host", host, "reason", why)
 				countRequest(r.Context(), "grant_refused", 403)
-				writeError(conn, 403, "download grant refused: "+why)
+				writeRefusal(conn, 403, "download grant refused: "+why, reasonGrant)
 				return
 			}
 			countRequest(r.Context(), "grant_served", 200)
@@ -555,13 +554,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			traceRequestStatus(host, req, 403)
 			req.Body.Close()
 			countRequest(r.Context(), "request_denied", 403)
-			writeError(conn, 403, "request denied")
+			writeRefusal(conn, 403, "request denied", reasonMalformed)
 			return
 		}
 		if req.ContentLength > 128<<20 {
 			req.Body.Close()
 			countRequest(r.Context(), "too_large", 413)
-			writeError(conn, 413, "request too large")
+			writeRefusal(conn, 413, "request too large", reasonTooLarge)
 			return
 		}
 		req.Body = http.MaxBytesReader(nil, req.Body, 128<<20)
@@ -579,7 +578,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			traceRequestStatus(host, req, 403)
 			req.Body.Close()
 			countRequest(r.Context(), "request_denied", 403)
-			writeError(conn, 403, "request denied")
+			writeRefusal(conn, 403, "request denied", s.requestRefusal(host, req))
 			return
 		}
 		req.RequestURI = ""
@@ -595,32 +594,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				traceRequestStatus(host, req, 403)
 				req.Body.Close()
 				countRequest(r.Context(), "provider_denied", 403)
-				writeError(conn, 403, "provider grant expired, revoked or unavailable")
+				writeRefusal(conn, 403, "provider grant expired, revoked or unavailable", reasonProviderGrant)
 				return
 			}
 			if !githubGitReadAllowed(s.Config, req) {
 				req.Body.Close()
 				countRequest(r.Context(), "request_denied", 403)
-				writeError(conn, 403, "request denied")
+				writeRefusal(conn, 403, "request denied", reasonGitRead)
 				return
 			}
 			if e = s.githubCredentials(req); e != nil {
 				req.Body.Close()
 				countRequest(r.Context(), "credentials_unavailable", credentials.Status(e))
-				writeError(conn, credentials.Status(e), "GitHub repository authorization unavailable")
+				writeRefusal(conn, credentials.Status(e), "GitHub repository authorization unavailable", reasonCredentials)
 				return
 			}
 			if e = s.museCredentials(req); e != nil {
 				req.Body.Close()
 				countRequest(r.Context(), "credentials_unavailable", credentials.Status(e))
-				writeError(conn, credentials.Status(e), "Muse subscription authorization unavailable")
+				writeRefusal(conn, credentials.Status(e), "Muse subscription authorization unavailable", reasonCredentials)
 				return
 			}
 			if apiKey, e = s.apiProviderCredentials(req); e != nil {
 				traceRequestStatus(host, req, credentials.Status(e))
 				req.Body.Close()
 				countRequest(r.Context(), "provider_denied", credentials.Status(e))
-				writeError(conn, credentials.Status(e), "API provider authorization unavailable")
+				writeRefusal(conn, credentials.Status(e), "API provider authorization unavailable", reasonCredentials)
 				return
 			}
 		}
@@ -633,7 +632,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.finishGitHub(call, 0, e)
 			slog.Warn("proxy upstream request failed", "failure_kind", failureKind(e))
 			countRequest(r.Context(), "upstream_error", 502)
-			writeError(conn, 502, "upstream unavailable")
+			writeRefusal(conn, 502, "upstream unavailable", reasonUpstream)
 			return
 		}
 		s.finishGitHub(call, res.StatusCode, nil)
@@ -641,7 +640,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			res.Body.Close()
 			cancel()
 			countRequest(r.Context(), "upstream_error", 502)
-			writeError(conn, 502, "API provider response could not be inspected")
+			writeRefusal(conn, 502, "API provider response could not be inspected", reasonResponseUninspected)
 			return
 		}
 		traceRequestStatus(host, req, res.StatusCode)
@@ -688,24 +687,24 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if !s.runtimeReady() {
 				countRequest(ctx, "recovery", 503)
-				http.Error(w, "proxy recovery required", 503)
+				httpRefusal(w, 503, "proxy recovery required", reasonRecovery)
 				return
 			}
 			if req.Header.Get(download.TokenHeader) != "" {
 				countRequest(ctx, "grant_refused", 403)
-				http.Error(w, "download grants are served over HTTP/1.1 only", http.StatusForbidden)
+				httpRefusal(w, http.StatusForbidden, "download grants are served over HTTP/1.1 only", reasonGrantHTTP2)
 				return
 			}
 			traceRequestRoute(host, req)
 			if s.requestMalformed(host, req) {
 				traceRequestStatus(host, req, 403)
 				countRequest(ctx, "request_denied", 403)
-				http.Error(w, "request denied", http.StatusForbidden)
+				httpRefusal(w, http.StatusForbidden, "request denied", reasonMalformed)
 				return
 			}
 			if req.ContentLength > 128<<20 {
 				countRequest(ctx, "too_large", 413)
-				http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+				httpRefusal(w, http.StatusRequestEntityTooLarge, "request too large", reasonTooLarge)
 				return
 			}
 			req.Body = http.MaxBytesReader(w, req.Body, 128<<20)
@@ -719,7 +718,7 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 			if call == nil && s.requestDenied(host, req) {
 				traceRequestStatus(host, req, 403)
 				countRequest(ctx, "request_denied", 403)
-				http.Error(w, "request denied", http.StatusForbidden)
+				httpRefusal(w, http.StatusForbidden, "request denied", s.requestRefusal(host, req))
 				return
 			}
 			forward := req.Clone(req.Context())
@@ -738,22 +737,22 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 				if s.providerAuthorization(forward) != nil {
 					traceRequestStatus(host, req, 403)
 					countRequest(ctx, "provider_denied", 403)
-					http.Error(w, "provider grant expired, revoked or unavailable", http.StatusForbidden)
+					httpRefusal(w, http.StatusForbidden, "provider grant expired, revoked or unavailable", reasonProviderGrant)
 					return
 				}
 				if !githubGitReadAllowed(s.Config, forward) {
 					countRequest(ctx, "request_denied", 403)
-					http.Error(w, "request denied", http.StatusForbidden)
+					httpRefusal(w, http.StatusForbidden, "request denied", reasonGitRead)
 					return
 				}
 				if err := s.githubCredentials(forward); err != nil {
 					countRequest(ctx, "credentials_unavailable", credentials.Status(err))
-					http.Error(w, "GitHub repository authorization unavailable", credentials.Status(err))
+					httpRefusal(w, credentials.Status(err), "GitHub repository authorization unavailable", reasonCredentials)
 					return
 				}
 				if err := s.museCredentials(forward); err != nil {
 					countRequest(ctx, "credentials_unavailable", credentials.Status(err))
-					http.Error(w, "Muse subscription authorization unavailable", credentials.Status(err))
+					httpRefusal(w, credentials.Status(err), "Muse subscription authorization unavailable", reasonCredentials)
 					return
 				}
 				key, err := s.apiProviderCredentials(forward)
@@ -761,7 +760,7 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 				if err != nil {
 					traceRequestStatus(host, req, credentials.Status(err))
 					countRequest(ctx, "provider_denied", credentials.Status(err))
-					http.Error(w, "API provider authorization unavailable", credentials.Status(err))
+					httpRefusal(w, credentials.Status(err), "API provider authorization unavailable", reasonCredentials)
 					return
 				}
 			}
@@ -772,14 +771,14 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 				s.finishGitHub(call, 0, e)
 				slog.Warn("proxy upstream request failed", "failure_kind", failureKind(e))
 				countRequest(ctx, "upstream_error", 502)
-				http.Error(w, "upstream unavailable", http.StatusBadGateway)
+				httpRefusal(w, http.StatusBadGateway, "upstream unavailable", reasonUpstream)
 				return
 			}
 			s.finishGitHub(call, res.StatusCode, nil)
 			defer res.Body.Close()
 			if apiKey != nil && scrubAPIResponse(res, apiKey) != nil {
 				countRequest(ctx, "upstream_error", 502)
-				http.Error(w, "API provider response could not be inspected", http.StatusBadGateway)
+				httpRefusal(w, http.StatusBadGateway, "API provider response could not be inspected", reasonResponseUninspected)
 				return
 			}
 			traceRequestStatus(host, req, res.StatusCode)
@@ -817,10 +816,6 @@ func (w flushingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func writeError(w io.Writer, status int, message string) {
-	res := http.Response{StatusCode: status, Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), ProtoMajor: 1, ProtoMinor: 1, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(message)), ContentLength: int64(len(message)), Close: true}
-	_ = res.Write(w)
-}
 func Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
