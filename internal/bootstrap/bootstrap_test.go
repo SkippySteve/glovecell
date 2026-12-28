@@ -202,3 +202,44 @@ func TestPreparedProjectCanCommitAndResumePreservesAuthor(t *testing.T) {
 		t.Fatal("resume replaced explicit author", got)
 	}
 }
+
+func TestSSHRemotesRewriteToHTTPS(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	ctx := context.Background()
+	// Twice: a restarted cell must not collect duplicate entries.
+	for range 2 {
+		if err := rewriteSSHRemotes(ctx, "https://git.example.com:3000/team/app.git"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for from, want := range map[string]string{
+		"git@github.com:team/app.git":            "https://github.com/team/app.git",
+		"ssh://git@gitlab.com/team/app.git":      "https://gitlab.com/team/app.git",
+		"git@codeberg.org:team/app.git":          "https://codeberg.org/team/app.git",
+		"git@git.example.com:team/app.git":       "https://git.example.com:3000/team/app.git",
+		"ssh://git@git.example.com/team/app":     "https://git.example.com:3000/team/app",
+		"git@other.example.com:team/app.git":     "git@other.example.com:team/app.git",
+		"https://github.com/team/app.git":        "https://github.com/team/app.git",
+		"ssh://git@github.com:2222/team/app.git": "ssh://git@github.com:2222/team/app.git",
+	} {
+		if got := gitOutput(t, "ls-remote", "--get-url", from); got != want {
+			t.Errorf("%s resolves to %s, want %s", from, got, want)
+		}
+	}
+	if got := strings.Count(gitOutput(t, "config", "--global", "--get-regexp", `^url\..*\.insteadof$`), "\n") + 1; got != 10 {
+		t.Errorf("%d insteadOf entries, want 10", got)
+	}
+	// An origin with credentials in it, or not over HTTPS, adds no twin.
+	for _, origin := range []string{"https://user@git.example.org/team/app.git", "file:///srv/app.git"} {
+		if err := rewriteSSHRemotes(ctx, origin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := gitOutput(t, "ls-remote", "--get-url", "git@git.example.org:team/app.git"); got != "git@git.example.org:team/app.git" {
+		t.Errorf("origin with user info was rewritten to %s", got)
+	}
+}

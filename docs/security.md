@@ -95,6 +95,8 @@ WebSockets are the one exception to per-request inspection, and only where a pro
 
 The console refuses `WEBSOCKET` on a host the controller manages (Git, GitHub, model providers, the reader) when the rule is saved.
 
+Cells have no SSH route. So that `git@github.com:team/app.git` remotes and submodules still work, the clone step sets Git `insteadOf` rewrites from the SSH form to the HTTPS twin for GitHub, GitLab, Bitbucket, Codeberg and the project's own Git host (`git@host:` and `ssh://git@host/`; an SSH URL with its own port is left alone). The rewritten fetch goes through the proxy and its rules like any HTTPS request, so it allows nothing the agent could not already reach by typing the HTTPS URL.
+
 Request bodies are forwarded, not classified or filtered. Allowed API requests, Git pushes and other permitted writes can carry source code or secrets. HTTPS filtering does not provide a source-code confidentiality guarantee. Telemetry endpoints are also possible outbound data channels.
 
 Policy creation and a Cilium CRD check do not prove enforcement. Broad cluster policies, host networking, node-local DNS and runtime differences must be checked in an actual cluster. Creating a pod before network enforcement is ready must not allow unfiltered bootstrap traffic. The release qualification requires an independent bypass test.
