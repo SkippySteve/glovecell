@@ -93,6 +93,15 @@ WebSockets are the one exception to per-request inspection, and only where a pro
 
 The console refuses `WEBSOCKET` on a host the controller manages (Git, GitHub, model providers, the reader) when the rule is saved.
 
+Plain `http://` is refused (`405`) unless a project rule opts in with `plainHTTP: true`. That traffic is unencrypted between the proxy and the server, so anyone on the path can read and change both the request and the response, and nothing proves the response came from the real host. To keep that opening narrow:
+
+- only an exact host on a project's own rule can allow it: no `*.` wildcard, no platform allow or reference rule, no vendor telemetry endpoint, no host on the private-host list, and no host the controller manages (Git, GitHub, model providers, the reader);
+- the same method and path rules apply, and WEBSOCKET is refused on such a rule;
+- the proxy never adds a credential, and refuses a request that carries a cell's provider stand-in token;
+- it takes an absolute `http://host/path` target on port 80 only, with a lowercase host, no user info, no escapes and no fragment, and replaces a `Host` header with the target's host;
+- it dials port 80 at public addresses only, one request per connection, with the 128 MiB and two-minute limits of HTTPS requests;
+- Cilium opens port 80 from the proxy to the opted-in names only. The `network-policy` provider cannot match names, so a project with any plain rule gets TCP 80 to the same public ranges as 443, and the proxy remains the check on the host.
+
 Request bodies are forwarded, not classified or filtered. Allowed API requests, Git pushes and other permitted writes can carry source code or secrets. HTTPS filtering does not provide a source-code confidentiality guarantee. Telemetry endpoints are also possible outbound data channels.
 
 Policy creation and a Cilium CRD check do not prove enforcement. Broad cluster policies, host networking, node-local DNS and runtime differences must be checked in an actual cluster. Creating a pod before network enforcement is ready must not allow unfiltered bootstrap traffic. The release qualification requires an independent bypass test.

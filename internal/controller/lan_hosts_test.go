@@ -260,4 +260,4 @@ func TestLANHostsSkipCiliumAPIForOtherProviders(t *testing.T) {
 
 type noCilium struct{ serviceProxy }
 
-func (noCilium) Objects(string, string, []string) []*unstructured.Unstructured { return nil }
+func (noCilium) Objects(string, string, []string, []string) []*unstructured.Unstructured { return nil }

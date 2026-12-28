@@ -1737,7 +1737,7 @@ func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *co
 		return e
 	}
 	objects := []client.Object{}
-	for _, p := range r.Network.Objects(ns, string(w.UID), policyHosts(cfg)) {
+	for _, p := range r.Network.Objects(ns, string(w.UID), policyHosts(cfg), proxy.PlainHosts(cfg.Rules)) {
 		objects = append(objects, p)
 	}
 	gitData := map[string][]byte{"username": s.Data["username"], "token": s.Data["token"]}

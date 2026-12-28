@@ -224,8 +224,8 @@ func (r *Reconciler) updateAccessPolicy(ctx context.Context, w *api.ProjectWorks
 // applyAccessPolicyObjects widens or replaces network + proxy-policy when each
 // resource still matches the previous or requested policy (tamper fails closed).
 func (r *Reconciler) applyAccessPolicyObjects(ctx context.Context, w *api.ProjectWorkspace, cm *corev1.ConfigMap, cmErr error, old, desired proxy.Config, oldRaw, desiredRaw []byte) error {
-	oldObjects := r.Network.Objects(namespace(w), string(w.UID), policyHosts(old))
-	newObjects := r.Network.Objects(namespace(w), string(w.UID), policyHosts(desired))
+	oldObjects := r.Network.Objects(namespace(w), string(w.UID), policyHosts(old), proxy.PlainHosts(old.Rules))
+	newObjects := r.Network.Objects(namespace(w), string(w.UID), policyHosts(desired), proxy.PlainHosts(desired.Rules))
 	if len(oldObjects) != len(newObjects) {
 		return errors.New("network provider changed during access update")
 	}

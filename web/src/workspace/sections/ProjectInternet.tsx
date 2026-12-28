@@ -52,11 +52,11 @@ function OwnRules({p, now}: {p: Project; now: number}) {
       </>}
       toolbar={canEdit ? <Button size="small" variant="secondary" onClick={add}>Add destination</Button> : null}
       search={{placeholder: 'api.example.com', label: 'Search rules', text: r => r.host + ' ' + r.paths}}
-      filters={[{key: 'writes', label: 'Sends data', test: r => r.methods.some(m => ['POST', 'PUT', 'PATCH', 'DELETE', 'WEBSOCKET'].includes(m))}]}
+      filters={[{key: 'writes', label: 'Sends data', test: r => r.methods.some(m => ['POST', 'PUT', 'PATCH', 'DELETE', 'WEBSOCKET'].includes(m))}, {key: 'plain', label: 'Plain http://', test: r => r.plainHTTP}]}
       bulk={canEdit ? [{key: 'remove', label: 'Remove selected', danger: true, run: rows => change(state.rules.filter(r => !rows.includes(r)))}] : undefined}
       columns={[
         {key: 'host', label: 'Host', cell: r => <code>{r.host || 'new destination'}</code>},
-        {key: 'methods', label: 'Methods', cell: r => r.methods.join(', ')},
+        {key: 'methods', label: 'Methods', cell: r => r.methods.join(', ') + (r.plainHTTP ? ', also over plain http://' : '')},
         {key: 'paths', label: 'Paths', cell: r => pathsText(r.paths.split('\n').map(x => x.trim()).filter(Boolean))},
       ]}
       expiry={() => ({note: 'Until removed'})}

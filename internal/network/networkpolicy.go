@@ -167,7 +167,7 @@ func (p NetworkPolicy) Check(ctx context.Context, c client.Client) error {
 	}
 	return nil // API objects and acknowledgement do not prove dataplane enforcement.
 }
-func (p NetworkPolicy) Objects(ns, uid string, _ []string) []*unstructured.Unstructured {
+func (p NetworkPolicy) Objects(ns, uid string, _, plainHosts []string) []*unstructured.Unstructured {
 	selector := func(role string) metav1.LabelSelector {
 		return metav1.LabelSelector{MatchLabels: map[string]string{api.OwnerLabel: uid, "projects.agentwork.dev/role": role}}
 	}
@@ -200,7 +200,14 @@ func (p NetworkPolicy) Objects(ns, uid string, _ []string) []*unstructured.Unstr
 			exceptions = append(exceptions, prefix)
 		}
 		sort.Strings(exceptions)
-		proxy.Spec.Egress = append(proxy.Spec.Egress, networkingv1.NetworkPolicyEgressRule{To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: cidr, Except: exceptions}}}, Ports: []networkingv1.NetworkPolicyPort{port(443, corev1.ProtocolTCP)}})
+		ports := []networkingv1.NetworkPolicyPort{port(443, corev1.ProtocolTCP)}
+		// NetworkPolicy cannot match names: with any PlainHTTP rule, port 80
+		// opens to the same public space as 443, and the proxy's rules and
+		// dialer keep it to those hosts.
+		if len(plainHosts) > 0 {
+			ports = append(ports, port(80, corev1.ProtocolTCP))
+		}
+		proxy.Spec.Egress = append(proxy.Spec.Egress, networkingv1.NetworkPolicyEgressRule{To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: cidr, Except: exceptions}}}, Ports: ports})
 	}
 	if p.Gateway != nil {
 		proxy.Spec.Egress = append(proxy.Spec.Egress, networkingv1.NetworkPolicyEgressRule{To: []networkingv1.NetworkPolicyPeer{peer(p.Gateway.Namespace, p.Gateway.Selector)}, Ports: []networkingv1.NetworkPolicyPort{port(int32(p.Gateway.Port), corev1.ProtocolTCP)}})

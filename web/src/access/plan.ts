@@ -142,8 +142,8 @@ export const rollbackTargets = (rules: WebRule[], added: PresetWebRule[]) => own
 
 // --- Project sandboxes -------------------------------------------------------
 
-const ruleText = (r: HTTPSRule) => `${r.methods.join(', ')} ${r.host}${r.paths.length === 1 && r.paths[0] === '/' ? ' (every path)' : ' ' + r.paths.join(' ')}`;
-const key = (r: HTTPSRule) => `${r.host} ${[...r.methods].sort().join(',')} ${[...r.paths].sort().join(' ')}`;
+const ruleText = (r: HTTPSRule) => `${r.methods.join(', ')} ${r.host}${r.paths.length === 1 && r.paths[0] === '/' ? ' (every path)' : ' ' + r.paths.join(' ')}${r.plainHTTP ? ', also over plain http://' : ''}`;
+const key = (r: HTTPSRule) => `${r.host} ${[...r.methods].sort().join(',')} ${[...r.paths].sort().join(' ')}${r.plainHTTP ? ' plain' : ''}`;
 
 export function ruleDiff(before: HTTPSRule[], after: HTTPSRule[]): Change[] {
   const b = new Set(before.map(key)), a = new Set(after.map(key));
