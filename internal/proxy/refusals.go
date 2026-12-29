@@ -18,7 +18,12 @@ import (
 // body or header value.
 
 // maxRefusals bounds the list; when it is full the oldest entry is dropped.
-const maxRefusals = 128
+// maxRefusalPath leaves out requests with longer paths (a store keeps paths
+// up to 4 KiB), so a full list stays well inside one control answer.
+const (
+	maxRefusals    = 128
+	maxRefusalPath = 2048
+)
 
 // RefusalConnect is the Method of a refusal recorded before inspection: a
 // tunnel to a host no rule or approval names. The proxy refuses it before
@@ -118,7 +123,7 @@ func (s *Server) noteTunnelRefusal(host, port string) {
 // refused. It reads up to 1 MiB of the body to hash it; the caller refuses
 // the request and closes the body afterwards.
 func (s *Server) noteRequestRefusal(host string, req *http.Request) {
-	if !s.recording(host) || !approvalMethod(req.Method) || !approvalPath(req.URL.Path) {
+	if !s.recording(host) || !approvalMethod(req.Method) || !approvalPath(req.URL.Path) || len(req.URL.Path) > maxRefusalPath {
 		return
 	}
 	a := ExactApproval{Host: host, Method: req.Method, Path: req.URL.Path}

@@ -411,9 +411,9 @@ type GrantCommand struct {
 	Grant *DownloadGrant `json:"grant,omitempty"`
 }
 
-// maxControlAnswer bounds what GrantCLI prints: a full refusal list is about
-// maxRefusals × 500 bytes.
-const maxControlAnswer = 256 << 10
+// maxControlAnswer bounds what GrantCLI prints: a full refusal list is at
+// most maxRefusals × (maxRefusalPath + about 500 bytes).
+const maxControlAnswer = 512 << 10
 
 // GrantCLI reads one GrantCommand line from stdin and prints the control
 // listener's JSON answer. The controller runs it through exec in the proxy pod.
