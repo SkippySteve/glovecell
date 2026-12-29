@@ -24,6 +24,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	api "git.cluster.aimingupward.com/steve/agent-project-controller/api/v1alpha1"
@@ -104,8 +105,10 @@ func networkHosts(cfg proxy.Config, approved *approvalState) []string {
 // approvalsDocument builds the document for the active approvals and rules.
 // Rules come first. An approved tunnel refusal (a host, before inspection)
 // becomes a domain rule for GET and HEAD only: anything else to that host is
-// refused and filed again, one exact request at a time. Exact approvals keep
-// the newest MaxExactApprovals. Entries the proxy would reject are skipped.
+// refused and filed again, one exact request at a time. An approved GET or
+// HEAD filed without digests becomes a GET/HEAD rule for exactly that path;
+// other requests without digests admit nothing. Exact approvals keep the
+// newest MaxExactApprovals. Entries the proxy would reject are skipped.
 // The revision moves on only when the content changes.
 func approvalsDocument(prev *proxy.Approvals, approvals []store.Approval, rules []store.EgressRule) (*proxy.Approvals, []byte, error) {
 	doc := &proxy.Approvals{Rules: []egressrules.Grant{}, Requests: []proxy.ExactApproval{}}
@@ -133,6 +136,17 @@ func approvalsDocument(prev *proxy.Approvals, approvals []store.Approval, rules 
 			g, err := egressrules.Normalize(egressrules.Grant{Kind: egressrules.KindDomain, Host: t.Host, Methods: []string{"GET", "HEAD"}, Actor: a.CreatedBy, Created: a.CreatedAt.Unix()})
 			if err == nil && len(doc.Rules) < egressrules.MaxGrants && !slices.ContainsFunc(doc.Rules, func(have egressrules.Grant) bool { return have.ID == g.ID }) {
 				doc.Rules = append(doc.Rules, g)
+			}
+			continue
+		}
+		if t.Fingerprint == "" {
+			// Filed without digests (through the access-request API): a
+			// read-only rule for that one path, never a pattern.
+			if (t.Method == "GET" || t.Method == "HEAD") && !strings.Contains(t.Path, "*") {
+				g, err := egressrules.Normalize(egressrules.Grant{Kind: egressrules.KindPath, Host: t.Host, Path: t.Path, Methods: []string{"GET", "HEAD"}, Actor: a.CreatedBy, Created: a.CreatedAt.Unix()})
+				if err == nil && g.Path == t.Path && len(doc.Rules) < egressrules.MaxGrants && !slices.ContainsFunc(doc.Rules, func(have egressrules.Grant) bool { return have.ID == g.ID }) {
+					doc.Rules = append(doc.Rules, g)
+				}
 			}
 			continue
 		}

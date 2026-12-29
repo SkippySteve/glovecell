@@ -282,3 +282,27 @@ func TestApprovalsDocumentBounds(t *testing.T) {
 		t.Fatal("unusable approvals kept", doc.Requests)
 	}
 }
+
+// Requests filed without digests: an approved GET or HEAD admits reads of
+// that one path (never a pattern); any other method admits nothing.
+func TestApprovalsWithoutDigests(t *testing.T) {
+	at := func(id int64, method, path string) store.Approval {
+		return store.Approval{ID: id, CreatedBy: "operator", CreatedAt: time.Unix(1000, 0), Target: store.Target{Scheme: "https", Host: "registry.example.org", Port: 443, Method: method, Path: path}}
+	}
+	doc, _, err := approvalsDocument(nil, []store.Approval{
+		at(1, "GET", "/left-pad/-/left-pad-1.3.0.tgz"),
+		at(2, "POST", "/upload"),
+		at(3, "GET", "/files/**"),
+		at(4, "GET", "/a%2Fb"),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Requests) != 0 || len(doc.Rules) != 1 {
+		t.Fatalf("document: %+v", doc)
+	}
+	g := doc.Rules[0]
+	if g.Kind != egressrules.KindPath || g.Path != "/left-pad/-/left-pad-1.3.0.tgz" || strings.Join(g.Methods, ",") != "GET,HEAD" {
+		t.Fatalf("rule: %+v", g)
+	}
+}
