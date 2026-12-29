@@ -34,6 +34,12 @@ import (
 // ApprovalsKey is the gateway file that holds the approvals document.
 const ApprovalsKey = "egress-approvals"
 
+// MaxExactApprovals and MaxApprovalsBytes bound the approvals document.
+const (
+	MaxExactApprovals = maxExactApprovals
+	MaxApprovalsBytes = maxApprovalsBytes
+)
+
 const (
 	maxExactApprovals  = 128
 	maxApprovalsBytes  = 128 << 10

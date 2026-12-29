@@ -52,6 +52,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
 var sandboxGVK = schema.GroupVersionKind{Group: "agents.x-k8s.io", Version: "v1beta1", Kind: "Sandbox"}
@@ -308,6 +309,12 @@ type Reconciler struct {
 	// GitHubLease is the trusted Secret the GitHub broker writes; nil turns
 	// spec.github off (see github.go).
 	GitHubLease *types.NamespacedName
+	// Approvals is the database Ask mode reads (approvals.go); nil keeps Ask
+	// mode off for every cell. ApprovalChanges wakes the controller for a
+	// cell when a person decides, revokes or adds a rule; nil relies on the
+	// periodic reconcile.
+	Approvals       ApprovalSource
+	ApprovalChanges *ApprovalNotifier
 }
 
 var duration, _ = otel.Meter("agent-project-controller").Float64Histogram("workspace.reconcile.duration", metric.WithUnit("s"))
@@ -358,10 +365,13 @@ func (r *Reconciler) Setup(m ctrl.Manager) error {
 		}
 		return out
 	})
-	return ctrl.NewControllerManagedBy(m).For(&api.ProjectWorkspace{}).
+	b := ctrl.NewControllerManagedBy(m).For(&api.ProjectWorkspace{}).
 		Watches(&api.AccessGrant{}, grantCell).
-		Watches(&api.AccessProfile{}, profileCells).
-		Complete(r)
+		Watches(&api.AccessProfile{}, profileCells)
+	if r.ApprovalChanges != nil {
+		b = b.WatchesRawSource(source.Channel(r.ApprovalChanges.events, &handler.EnqueueRequestForObject{}))
+	}
+	return b.Complete(r)
 }
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, err error) {
 	started := time.Now()
@@ -772,17 +782,23 @@ func (r *Reconciler) ensure(ctx context.Context, w *api.ProjectWorkspace) error 
 	}
 	// The deployment's reference list may change while a project runs; only
 	// its labelled rules are swapped (reference_rules.go).
-	if e = r.syncReferenceRules(ctx, w); e != nil {
+	// Approvals (Ask mode) settle first: the policy steps below list the
+	// names they need in the network policy (approvals.go).
+	approved, e := r.syncApprovals(ctx, w)
+	if e != nil {
 		return e
 	}
-	if e = r.updateAccessPolicy(ctx, w, s); e != nil {
+	if e = r.syncReferenceRules(ctx, w, approved); e != nil {
+		return e
+	}
+	if e = r.updateAccessPolicy(ctx, w, s, approved); e != nil {
 		return e
 	}
 	restartWorkers, e := r.enrollRepositories(ctx, w, s)
 	if e != nil {
 		return e
 	}
-	if e = r.objects(ctx, w, s, brokered); e != nil {
+	if e = r.objects(ctx, w, s, brokered, approved); e != nil {
 		return e
 	}
 	if e = r.saveAccessPolicy(ctx, w, s); e != nil {
@@ -1718,7 +1734,7 @@ func subset(got, want any) bool {
 		return reflect.DeepEqual(got, want)
 	}
 }
-func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *corev1.Secret, brokered *brokeredState) error {
+func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *corev1.Secret, brokered *brokeredState, approved *approvalState) error {
 	ns := namespace(w)
 	workerResources, proxyResources, e := r.Config.resources()
 	if e != nil {
@@ -1737,7 +1753,7 @@ func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *co
 		return e
 	}
 	objects := []client.Object{}
-	for _, p := range r.Network.Objects(ns, string(w.UID), policyHosts(cfg), proxy.PlainHosts(cfg.Rules)) {
+	for _, p := range r.Network.Objects(ns, string(w.UID), networkHosts(cfg, approved), proxy.PlainHosts(cfg.Rules)) {
 		objects = append(objects, p)
 	}
 	gitData := map[string][]byte{"username": s.Data["username"], "token": s.Data["token"]}
@@ -1747,6 +1763,9 @@ func (r *Reconciler) objects(ctx context.Context, w *api.ProjectWorkspace, s *co
 	proxyData := map[string][]byte{"ca.crt": s.Data["ca.crt"], "ca.key": s.Data["ca.key"]}
 	if r.Config.ProxyRuntimeGuard && cfg.BrokeredProviders {
 		proxyData["provider-access"] = []byte("{}")
+	}
+	if approved != nil && approved.raw != nil {
+		proxyData[proxy.ApprovalsKey] = approved.raw
 	}
 
 	if brokered != nil && brokered.managed {
