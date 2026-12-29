@@ -4,7 +4,7 @@ The controller keeps its operational records in PostgreSQL (decision D13 item 2)
 
 | In PostgreSQL | Stays a custom resource |
 | --- | --- |
-| Exact request approvals | The cell (`ProjectWorkspace`) |
+| Exact request approvals and broad web rules (Ask mode) | The cell (`ProjectWorkspace`) |
 | Access requests, pending and decided | `AccessProfile`, `AccessGrant` |
 | History: lifecycle, policy changes, grants, decisions | `OrchestratorClass`, `ProviderClass`, `ForgeClass` |
 | Per-request proxy summaries | `Kit` |
@@ -82,12 +82,14 @@ The controller migrates the schema whenever the database is reachable, starting 
 | `audit_events` | History: one row per record. `record_key` is unique, which makes writes idempotent. `details` is JSONB. | A cell's history newest first; filters by action prefix, actor and time; retention |
 | `access_requests` | Requests for one exact target (scheme, host, port, method, escaped path, query and body fingerprint), with state `pending`, `approved` or `denied` and the decision. At most one pending request per target; repeats count `observations`. | State and host filters; retention of decided requests |
 | `approvals` | Exact approvals, with their source request, creator and revocation. At most one active approval per target. | The active set of a cell (what a proxy enforces); host filter |
+| `egress_rules` | Broad web rules for Ask mode: a path pattern on one host, a whole host or a `*.domain` (the grant as JSON), with creator, reason, expiry (or none) and revocation. At most one unrevoked rule per scope; adding the same scope again replaces its expiry. | The active set of a cell |
 | `proxy_requests` | Per-request proxy summaries: metadata only (no query values, bodies or credential values). Unique per cell and proxy request ID, so redelivery from the proxy outbox is idempotent. | Decision and host filters by time; retention |
 | `imports` | One-time imports, such as the audit ConfigMap import. | |
 
 Limits per cell:
 
-- at most 4096 active approvals;
+- at most 4096 active approvals (a project proxy enforces the newest 128 exact ones);
+- at most 128 unrevoked web rules;
 - at most 1024 pending requests;
 - at most 1000 rows per list call.
 
@@ -138,6 +140,9 @@ The response header `X-History-Source` is one of:
 | `POST /api/v1/workspaces/{name}/access-requests/{id}/decision` with `{"decision": "approve" \| "deny", "reason"}` | Approvers only. |
 | `GET /api/v1/workspaces/{name}/approvals[?include=revoked&host=&before=&limit=]` | Any signed-in caller. |
 | `DELETE /api/v1/workspaces/{name}/approvals/{id}` with optional `{"reason"}` | Approvers only. |
+| `GET /api/v1/workspaces/{name}/egress-rules[?include=revoked&before=&limit=]` | Any signed-in caller. Each rule comes with a plain-language `text`. |
+| `POST /api/v1/workspaces/{name}/egress-rules` with `{"kind": "path" \| "domain" \| "wildcard", "host", "path", "methods", "anyMethod", "apex", "expires": "1d" \| "7d" \| "30d" \| "permanent", "reason"}` | Approvers only, and only for a project in Ask mode ([proxy approvals](proxy-approvals.md#in-a-project-cell)); 409 otherwise. A host no approval may reach is refused with 400. |
+| `DELETE /api/v1/workspaces/{name}/egress-rules/{id}` with optional `{"reason"}` | Approvers only. |
 | `GET /api/v1/workspaces/{name}/proxy-requests?decision=&host=&since=&before=&limit=` | Any signed-in caller. |
 
 **Approvers.** The controller API decides who may approve. This replaces D12's RBAC on `accessrequests/status`.
@@ -148,7 +153,7 @@ The response header `X-History-Source` is one of:
 - The automation bearer token and the static login never approve.
 - With no approver group configured, nobody can approve, and the API says so.
 
-**Recording.** Each decision and revocation is written in the same transaction as the change it describes, as a history record (`request-approved`, `request-denied` or `approval-revoked`). The record carries the approver, their approver group and the reason. Each one also produces an OTel span (`access.decision` or `access.revoke`), a counter (`apc.access.decisions{decision,outcome}`) and a structured log line. Refused attempts are logged as well.
+**Recording.** Each decision, revocation and web rule change is written in the same transaction as the change it describes, as a history record (`request-approved`, `request-denied`, `approval-revoked`, `egress-rule-added` or `egress-rule-revoked`). The record carries the approver, their approver group and the reason. Each one also produces an OTel span (`access.decision`, `access.revoke`, `access.rule.add` or `access.rule.revoke`), a counter (`apc.access.decisions{type,status}`, type `approve`, `deny`, `revoke`, `rule` or `rule-revoke`) and a structured log line. Refused attempts are logged as well.
 
 Approving creates the exact approval, or reuses the active approval for the same target. A request can be decided only once; a second decision returns 409.
 

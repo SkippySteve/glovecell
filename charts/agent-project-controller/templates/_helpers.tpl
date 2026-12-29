@@ -1,6 +1,6 @@
 {{/* Non-empty when the controller needs to exec into project workers. */}}
 {{- define "apc.workerExec" -}}
-{{- if or .Values.t3Connect.enabled .Values.controlClient.enabled }}true{{ end }}
+{{- if or .Values.t3Connect.enabled .Values.controlClient.enabled (eq (toString (index .Values.config "EGRESS_APPROVALS_ENABLED")) "true") }}true{{ end }}
 {{- end -}}
 
 {{/* ClusterRole the controller binds per project namespace for worker exec. */}}

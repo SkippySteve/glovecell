@@ -1008,12 +1008,18 @@ func (s *Server) downloadAudit(ctx context.Context, obj *api.ProjectWorkspace, a
 type limitedBuffer struct {
 	mu sync.Mutex
 	b  []byte
+	// limit caps what is kept; zero means 64 KiB.
+	limit int
 }
 
 func (l *limitedBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if room := 64<<10 - len(l.b); room > 0 {
+	limit := l.limit
+	if limit == 0 {
+		limit = 64 << 10
+	}
+	if room := limit - len(l.b); room > 0 {
 		if len(p) < room {
 			room = len(p)
 		}

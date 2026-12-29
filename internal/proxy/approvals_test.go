@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -412,5 +413,57 @@ func TestRuntimeHealthApprovalsRequiredWhenEnabled(t *testing.T) {
 	}
 	if h.reason != "credential-input-unavailable" {
 		t.Fatal("reason", h.reason)
+	}
+}
+
+// The network policy lists only names an approval may reach: exact hosts,
+// rule hosts, and a wildcard as one label below its base. Protected hosts,
+// a wildcard over one, and expired entries are left out.
+func TestApprovalNetworkHosts(t *testing.T) {
+	c := Config{
+		Approvals:    true,
+		PrivateHosts: []string{"intranet.corp.example"},
+		Platform:     PlatformFloors{DenyAlways: []string{"*.floor.example.com"}},
+	}
+	past := time.Now().Add(-time.Hour).Unix()
+	a := &Approvals{
+		Rules: []egressrules.Grant{
+			{Kind: egressrules.KindDomain, Host: "docs.example.org", Methods: []string{"GET"}},
+			{Kind: egressrules.KindPath, Host: "pkg.example.net", Path: "/v1/**", Methods: []string{"GET"}},
+			{Kind: egressrules.KindWildcard, Host: "*.cdn.example.io", Apex: true, AnyMethod: true},
+			{Kind: egressrules.KindWildcard, Host: "*.example.com", AnyMethod: true},
+			{Kind: egressrules.KindWildcard, Host: "*.corp.example", AnyMethod: true},
+			{Kind: egressrules.KindDomain, Host: "api.anthropic.com", Methods: []string{"GET"}},
+			{Kind: egressrules.KindDomain, Host: "old.example.org", Methods: []string{"GET"}, Expires: past},
+		},
+		Requests: []ExactApproval{
+			{Host: "files.example.org"},
+			{Host: "github.com"},
+			{Host: "gone.example.org", Expires: past},
+		},
+	}
+	got := ApprovalNetworkHosts(c, a)
+	want := []string{"*.cdn.example.io", "cdn.example.io", "docs.example.org", "files.example.org", "pkg.example.net"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("hosts = %v, want %v", got, want)
+	}
+	if ApprovalNetworkHosts(c, nil) != nil {
+		t.Fatal("nil approvals listed hosts")
+	}
+}
+
+func TestWildcardApprovalAllowed(t *testing.T) {
+	c := Config{Platform: PlatformFloors{DenyAlways: []string{"*.floor.example.com"}}}
+	for base, want := range map[string]bool{
+		"cdn.example.io":    true,
+		"example.com":       false, // floor.example.com lies below
+		"floor.example.com": false,
+		"anthropic.com":     false, // api.anthropic.com lies below
+		"github.com":        false,
+		"cursor.sh":         false,
+	} {
+		if got := WildcardApprovalAllowed(c, base); got != want {
+			t.Errorf("WildcardApprovalAllowed(%q) = %v, want %v", base, got, want)
+		}
 	}
 }

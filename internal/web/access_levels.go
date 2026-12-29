@@ -5,10 +5,13 @@ package web
 // controller enforces both (internal/controller/access_profiles.go).
 //
 // Project cells support the locked, standard and custom levels and LAN
-// grants. Ask needs a request log and Open needs time-limited internet windows
-// that the project proxy does not have yet; those requests are refused here,
-// and the controller refuses such grants too, so nothing is ever opened that
-// is not enforced.
+// grants, and Ask when Ask mode is switched on (a database and
+// EGRESS_APPROVALS_ENABLED=true): the proxy records the
+// requests it refuses and a person approves them one by one or adds a broad
+// rule (egress_rules.go, refusals.go). Open needs time-limited internet
+// windows that the project proxy does not have yet; it is refused here, and
+// the controller refuses such grants too, so nothing is ever opened that is
+// not enforced.
 
 import (
 	"context"
@@ -36,14 +39,26 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// projectLevels are the levels the project proxy can enforce.
-var projectLevels = []api.AccessLevel{api.AccessLevelLocked, api.AccessLevelStandard, api.AccessLevelCustom}
+// projectLevels are the levels the project proxy can enforce: Ask only with
+// a database to keep the requests and approvals and Ask mode switched on.
+func (s *Server) projectLevels() []api.AccessLevel {
+	levels := []api.AccessLevel{api.AccessLevelLocked, api.AccessLevelStandard, api.AccessLevelCustom}
+	if s.askMode() {
+		levels = append(levels, api.AccessLevelAsk)
+	}
+	return levels
+}
+
+// askMode reports whether Ask mode is on for project cells.
+func (s *Server) askMode() bool {
+	return s.Database != nil && s.Database.Store != nil && s.Database.Ask
+}
 
 // unsupportedLevel explains why a level is refused for project cells.
 func unsupportedLevel(level api.AccessLevel) string {
 	switch level {
 	case api.AccessLevelAsk:
-		return "project sandboxes do not record blocked requests yet, so there is nothing to approve one by one"
+		return "Ask needs the database and EGRESS_APPROVALS_ENABLED=true (docs/access-levels.md)"
 	case api.AccessLevelOpen:
 		return "the project proxy cannot open time-limited internet windows yet"
 	}
@@ -91,7 +106,7 @@ func (s *Server) accessProfiles(w http.ResponseWriter, r *http.Request) {
 			continue // the controller refuses it too
 		}
 		v := profileView{Name: p.Name, Level: p.Spec.Level, Description: p.Spec.Description, Rules: rules, AllowedGrants: []string{}, ApproveRequests: p.Spec.ApproveRequests,
-			Default: p.Annotations[api.DefaultAccessProfileAnnotation] == "true", ProjectSupported: slices.Contains(projectLevels, p.Spec.Level)}
+			Default: p.Annotations[api.DefaultAccessProfileAnnotation] == "true", ProjectSupported: slices.Contains(s.projectLevels(), p.Spec.Level)}
 		if !v.ProjectSupported {
 			v.Reason = unsupportedLevel(p.Spec.Level)
 		}
@@ -116,7 +131,7 @@ func (s *Server) defaultProfile(ctx context.Context) (string, error) {
 		return "", err
 	}
 	for _, p := range profiles {
-		if p.Annotations[api.DefaultAccessProfileAnnotation] == "true" && slices.Contains(projectLevels, p.Spec.Level) {
+		if p.Annotations[api.DefaultAccessProfileAnnotation] == "true" && slices.Contains(s.projectLevels(), p.Spec.Level) {
 			return p.Name, nil
 		}
 	}
@@ -132,7 +147,7 @@ func (s *Server) projectProfile(ctx context.Context, name string) (*api.AccessPr
 		}
 		return nil, http.StatusServiceUnavailable, errors.New("access profiles unavailable")
 	}
-	if !slices.Contains(projectLevels, p.Spec.Level) {
+	if !slices.Contains(s.projectLevels(), p.Spec.Level) {
 		return nil, http.StatusBadRequest, fmt.Errorf("%s: %s", p.Name, unsupportedLevel(p.Spec.Level))
 	}
 	if _, err := controller.ProfileRules(p); err != nil {

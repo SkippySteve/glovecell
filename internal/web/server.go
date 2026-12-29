@@ -254,6 +254,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /api/v1/workspaces/{name}/access-requests/{id}/decision", s.decide)
 	mux.HandleFunc("GET /api/v1/workspaces/{name}/approvals", s.listApprovals)
 	mux.HandleFunc("DELETE /api/v1/workspaces/{name}/approvals/{id}", s.revokeApproval)
+	mux.HandleFunc("GET /api/v1/workspaces/{name}/egress-rules", s.listEgressRules)
+	mux.HandleFunc("POST /api/v1/workspaces/{name}/egress-rules", s.addEgressRule)
+	mux.HandleFunc("DELETE /api/v1/workspaces/{name}/egress-rules/{id}", s.revokeEgressRule)
 	mux.HandleFunc("GET /api/v1/workspaces/{name}/proxy-requests", s.listProxyRequests)
 	mux.HandleFunc("GET /api/v1/workspaces/{name}/clients", s.clients)
 	if s.Downloads != nil {

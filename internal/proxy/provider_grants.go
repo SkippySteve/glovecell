@@ -14,19 +14,17 @@ import (
 )
 
 func providerForHost(host string) string {
-	switch host {
-	case "chatgpt.com":
-		return "codex"
-	case "cli-chat-proxy.grok.com":
-		return "grok"
-	case "api2.cursor.sh", "agentn.global.api5.cursor.sh":
-		return "cursor"
-	case "api.meta.ai":
-		return "muse"
-	case "api.anthropic.com":
-		return "claude"
-	}
-	return ""
+	return providerHosts[host]
+}
+
+// providerHosts maps each model provider host to its provider.
+var providerHosts = map[string]string{
+	"chatgpt.com":                  "codex",
+	"cli-chat-proxy.grok.com":      "grok",
+	"api2.cursor.sh":               "cursor",
+	"agentn.global.api5.cursor.sh": "cursor",
+	"api.meta.ai":                  "muse",
+	"api.anthropic.com":            "claude",
 }
 
 type providerGrant struct {

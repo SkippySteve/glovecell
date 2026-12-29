@@ -218,6 +218,8 @@ type Server struct {
 	Approvals    func() ([]byte, error)
 	approvalsSum [32]byte
 	approvalsDoc *Approvals
+	// refusals are the approvable requests refused in Ask mode (refusals.go).
+	refusals *refusalBook
 	// Audit receives GitHub audit records; nil uses the default logger.
 	Audit *slog.Logger
 	// GrantTransport carries one-time download grants (download_grants.go).
@@ -253,6 +255,7 @@ func New(c Config, cert, key []byte) (*Server, error) {
 	}
 	s := &Server{Config: c, CA: ca, Key: pair.PrivateKey, slots: make(chan struct{}, 32), webSockets: make(chan struct{}, maxWebSockets), webSocketLifetime: webSocketLifetime, certs: map[string]tls.Certificate{}, ReaderTransport: readerTransport()}
 	s.grants = newGrantBook()
+	s.refusals = newRefusalBook()
 	s.github = newGitHubBook()
 	s.GrantTransport = newGrantTransport(s.dialPublic)
 	s.PlainTransport = newPlainTransport(s.dialPlain)
@@ -499,6 +502,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !PlatformAllowed(s.Config.Platform, host) && !s.inRules(host) && !s.grants.hostLive(host) && s.brokeredProvider(host) == "" && !s.githubHostLive(host) && !s.apiProviderHost(host) && !s.approvedHost(host) {
+		s.noteTunnelRefusal(host, port)
 		countRequest(r.Context(), "destination_denied", 403)
 		httpRefusal(w, 403, "destination denied", s.connectRefusal(host, port, e))
 		return
@@ -631,6 +635,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		exact := denied && s.exactApproved(host, req)
 		if denied && !exact {
 			traceRequestStatus(host, req, 403)
+			s.noteRequestRefusal(host, req)
 			req.Body.Close()
 			countRequest(r.Context(), "request_denied", 403)
 			writeRefusal(conn, 403, "request denied", s.requestRefusal(host, req))
@@ -782,6 +787,7 @@ func (s *Server) serveHTTP2(ctx context.Context, conn net.Conn, host string) {
 			exact := denied && s.exactApproved(host, req)
 			if denied && !exact {
 				traceRequestStatus(host, req, 403)
+				s.noteRequestRefusal(host, req)
 				countRequest(ctx, "request_denied", 403)
 				httpRefusal(w, http.StatusForbidden, "request denied", s.requestRefusal(host, req))
 				return

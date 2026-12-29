@@ -380,6 +380,10 @@ func (s *Server) ControlHandler() http.Handler {
 		s.grants.revoke(r.PathValue("id"))
 		writeControlJSON(w, map[string]string{"id": r.PathValue("id")})
 	})
+	// POST, not GET: reading the list empties it (refusals.go).
+	mux.HandleFunc("POST /refusals/drain", func(w http.ResponseWriter, r *http.Request) {
+		writeControlJSON(w, map[string]any{"refusals": s.refusals.drain()})
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.runtimeReady() {
 			http.Error(w, "proxy recovery required", 503)
@@ -402,10 +406,14 @@ var grantControlURL = "http://" + ControlAddress
 
 // GrantCommand is one request of `agent-project-controller download-grant`.
 type GrantCommand struct {
-	Op    string         `json:"op"` // add, status, revoke
+	Op    string         `json:"op"` // add, status, revoke, refusals
 	ID    string         `json:"id,omitempty"`
 	Grant *DownloadGrant `json:"grant,omitempty"`
 }
+
+// maxControlAnswer bounds what GrantCLI prints: a full refusal list is at
+// most maxRefusals × (maxRefusalPath + about 500 bytes).
+const maxControlAnswer = 512 << 10
 
 // GrantCLI reads one GrantCommand line from stdin and prints the control
 // listener's JSON answer. The controller runs it through exec in the proxy pod.
@@ -438,8 +446,11 @@ func GrantCLI(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 			method = "DELETE"
 		}
 		req, _ = http.NewRequestWithContext(ctx, method, grantControlURL+"/grants/"+cmd.ID, nil)
+	case "refusals":
+		// Ask mode: drain the refused requests (refusals.go).
+		req, _ = http.NewRequestWithContext(ctx, "POST", grantControlURL+"/refusals/drain", nil)
 	default:
-		return errors.New("op must be add, status or revoke")
+		return errors.New("op must be add, status, revoke or refusals")
 	}
 	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	res, err := client.Do(req)
@@ -447,7 +458,7 @@ func GrantCLI(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		return errors.New("proxy control listener unavailable")
 	}
 	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxControlAnswer))
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("proxy refused: %s", strings.TrimSpace(string(raw)))
 	}

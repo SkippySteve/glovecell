@@ -195,6 +195,34 @@ proxy's grants expire within 10 minutes and the next controller deletes
 leftover `download-*` policies only while the feature is on, so delete those by
 label `projects.agentwork.dev/download` if you turn it off.
 
+## Ask mode
+
+Ask mode lets project sandboxes ask for what their proxy refused: the proxy
+records refused requests, the console lists them, and an approver approves
+one request or adds a broad web rule; see
+[proxy approvals](proxy-approvals.md#in-a-project-cell). It is off by
+default.
+
+- `EGRESS_APPROVALS_ENABLED`: `true` turns it on. It requires the database
+  and `WORKER_EXEC_CLUSTER_ROLE` (startup fails otherwise); with it set, the
+  chart creates the worker exec role.
+- It applies to every project whose access profile sets `approveRequests`.
+  The chart's `ask`, `standard`, `open` and `custom` profiles set it; set it to
+  `false` on a profile to keep its projects out of Ask mode.
+
+The controller reads each Ask-mode proxy's refused list by exec in the proxy
+container (the `refusals` op of `download-grant`), so the proxy image must
+contain this release. It writes approved names into the proxy's
+CiliumNetworkPolicy as `matchName`, and wildcard rules as one `matchPattern`
+`*.<domain>` (plus `matchName` for the domain itself when the rule covers it),
+so an admission policy that allows only `*.<at least two labels>` patterns
+keeps working.
+
+To roll back, set `EGRESS_APPROVALS_ENABLED=false` and restart. Each Ask-mode
+proxy restarts once with approvals off and an empty approvals document, and
+the approved names leave its network policy. Requests, approvals and rules
+stay in the database.
+
 ## Client limit
 
 Inspection is an HTTP CONNECT to port 443. The proxy then inspects the negotiated HTTP/2 or HTTP/1.1 request with the same host, method and path rules ([egress-protocols.md](egress-protocols.md)). Certificate-pinned clients stay blocked. WebSocket upgrades are refused unless a project rule lists the `WEBSOCKET` method for that host and path (docs/security.md); that relayed stream is the only traffic not inspected request by request. There is no other opaque tunnel. Allowing a registry host does not change that limit. Plain `http://` is refused unless a project rule sets `plainHTTP` for an exact host (docs/security.md).

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/egressrules"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/store"
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/store/storetest"
 )
@@ -329,4 +331,101 @@ func TestContractImportsAndRetention(t *testing.T) {
 			t.Fatalf("zero retention pruned: %+v %v", n, err)
 		}
 	})
+}
+
+func TestContractEgressRules(t *testing.T) {
+	backends(t, func(t *testing.T, s store.Store) {
+		week := time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)
+		add := func(g egressrules.Grant, expires *time.Time) (store.EgressRule, error) {
+			return s.AddEgressRule(ctx, store.NewEgressRule{WorkspaceUID: "uid-a", Workspace: "demo", Grant: g, ExpiresAt: expires, Actor: "alice", Group: "approvers", Reason: "docs"})
+		}
+		path, err := add(egressrules.Grant{Kind: egressrules.KindPath, Host: "Docs.Example.org", Path: "/v1/*", Methods: []string{"head", "GET"}}, &week)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path.Grant.Host != "docs.example.org" || path.Grant.ID == "" || path.Grant.Actor != "alice" || path.ExpiresAt == nil || !path.ExpiresAt.Equal(week) || path.Grant.Expires != week.Unix() || path.CreatedBy != "alice" {
+			t.Fatalf("normalized rule: %+v", path)
+		}
+		wild, err := add(egressrules.Grant{Kind: egressrules.KindWildcard, Host: "*.cdn.example.net", AnyMethod: true, Apex: true}, nil)
+		if err != nil || wild.ExpiresAt != nil {
+			t.Fatalf("wildcard: %+v %v", wild, err)
+		}
+		// The same scope again replaces the expiry, not a second row.
+		again, err := add(egressrules.Grant{Kind: egressrules.KindPath, Host: "docs.example.org", Path: "/v1/*", Methods: []string{"GET", "HEAD"}}, nil)
+		if err != nil || again.ID != path.ID || again.ExpiresAt != nil || again.Grant.Expires != 0 {
+			t.Fatalf("renewed rule: %+v %v", again, err)
+		}
+		for _, bad := range []egressrules.Grant{
+			{Kind: egressrules.KindDomain, Host: "docs.example.org", AnyMethod: true, Passthrough: true},
+			{Kind: egressrules.KindGitHubRepo, Owner: "o", Repo: "r"},
+			{Kind: egressrules.KindWildcard, Host: "*.co.uk", AnyMethod: true},
+			{Kind: egressrules.KindDomain, Host: "10.0.0.1", AnyMethod: true},
+		} {
+			if _, err := add(bad, nil); !errors.Is(err, store.ErrInvalid) {
+				t.Errorf("%+v accepted: %v", bad, err)
+			}
+		}
+		past := time.Now().Add(-time.Minute)
+		if _, err := add(egressrules.Grant{Kind: egressrules.KindDomain, Host: "old.example.org", AnyMethod: true}, &past); !errors.Is(err, store.ErrInvalid) {
+			t.Fatalf("expired rule accepted: %v", err)
+		}
+		active, err := s.ActiveEgressRules(ctx, "uid-a", time.Now())
+		if err != nil || len(active) != 2 || active[0].ID != path.ID {
+			t.Fatalf("active: %+v %v", active, err)
+		}
+		soon := time.Now().Add(2 * time.Second).Truncate(time.Second).Add(time.Second)
+		short, err := add(egressrules.Grant{Kind: egressrules.KindDomain, Host: "short.example.org", Methods: []string{"GET"}}, &soon)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if later, _ := s.ActiveEgressRules(ctx, "uid-a", soon.Add(time.Second)); len(later) != 2 {
+			t.Fatalf("expired rule still active: %+v", later)
+		}
+		if other, _ := s.ActiveEgressRules(ctx, "uid-b", time.Now()); len(other) != 0 {
+			t.Fatalf("rules leak across workspaces: %+v", other)
+		}
+		if _, err := s.RevokeEgressRule(ctx, store.EgressRuleRevocation{WorkspaceUID: "uid-b", RuleID: wild.ID, Actor: "carol"}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("cross-workspace revocation: %v", err)
+		}
+		revoked, err := s.RevokeEgressRule(ctx, store.EgressRuleRevocation{WorkspaceUID: "uid-a", RuleID: wild.ID, Actor: "carol", Reason: "done"})
+		if err != nil || revoked.RevokedAt == nil || revoked.RevokedBy != "carol" {
+			t.Fatalf("revoke: %+v %v", revoked, err)
+		}
+		if _, err := s.RevokeEgressRule(ctx, store.EgressRuleRevocation{WorkspaceUID: "uid-a", RuleID: wild.ID, Actor: "carol"}); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("second revocation: %v", err)
+		}
+		if listed, _ := s.EgressRules(ctx, "uid-a", store.EgressRuleFilter{}); len(listed) != 2 || listed[0].ID != short.ID {
+			t.Fatalf("listed: %+v", listed)
+		}
+		if all, _ := s.EgressRules(ctx, "uid-a", store.EgressRuleFilter{IncludeRevoked: true}); len(all) != 3 {
+			t.Fatalf("all: %+v", all)
+		}
+		if ev, _ := s.Events(ctx, "uid-a", store.HistoryFilter{ActionPrefix: "egress-rule-"}); len(ev) != 5 {
+			t.Fatalf("rule history: %d %+v", len(ev), ev)
+		}
+		for i := range store.MaxActiveEgressRules {
+			if _, err := s.AddEgressRule(ctx, store.NewEgressRule{WorkspaceUID: "uid-c", Actor: "a", Grant: egressrules.Grant{Kind: egressrules.KindDomain, Host: fmt.Sprintf("h%d.example.org", i), AnyMethod: true}}); err != nil {
+				t.Fatal(i, err)
+			}
+		}
+		if _, err := s.AddEgressRule(ctx, store.NewEgressRule{WorkspaceUID: "uid-c", Actor: "a", Grant: egressrules.Grant{Kind: egressrules.KindDomain, Host: "one-more.example.org", AnyMethod: true}}); !errors.Is(err, store.ErrLimit) {
+			t.Fatalf("over the cap: %v", err)
+		}
+	})
+}
+
+func TestExactFingerprint(t *testing.T) {
+	q, b, h := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	f := store.ExactFingerprint(q, b, h)
+	if err := (store.Target{Scheme: "https", Host: "x.example.org", Port: 443, Method: "GET", Path: "/", Fingerprint: f}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if gq, gb, gh, ok := store.ParseExactFingerprint(f); !ok || gq != q || gb != b || gh != h {
+		t.Fatal("round trip")
+	}
+	for _, bad := range []string{"", "sha256:00", "v1:" + q + ":" + b, "v1:" + q + ":" + b + ":" + strings.ToUpper(h), "v1:" + q + ":" + b + ":" + h + ":" + h} {
+		if _, _, _, ok := store.ParseExactFingerprint(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
 }

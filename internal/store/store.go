@@ -17,6 +17,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/egressrules"
 )
 
 var (
@@ -45,6 +47,9 @@ const (
 	MaxPendingRequests = 1024
 	// MaxPageSize bounds every list call.
 	MaxPageSize = 1000
+	// MaxActiveEgressRules caps the unrevoked broad rules per workspace: the
+	// number of rules one approvals document holds.
+	MaxActiveEgressRules = egressrules.MaxGrants
 )
 
 // Event is one history record: a lifecycle step, a policy change, a grant or
@@ -87,8 +92,9 @@ const (
 )
 
 // Target is one exact web request, as the cell proxy sees it
-// (glovecell.md §4.3). Fingerprint is the canonical hash of the sorted query
-// parameters and bounded body; values are never stored.
+// (glovecell.md §4.3). Fingerprint identifies the query, body and forwarded
+// headers by digest; values are never stored. A cell proxy in Ask mode
+// writes ExactFingerprint.
 type Target struct {
 	Scheme      string `json:"scheme"`
 	Host        string `json:"host"`
@@ -267,6 +273,47 @@ type RequestStore interface {
 	Decide(ctx context.Context, d Decision) (AccessRequest, *Approval, error)
 }
 
+// EgressRule is one broad web rule a person added for one workspace: a path
+// pattern on one host, a whole host or a wildcard domain. Grant is the
+// normalized rule (egressrules.Normalize); its Expires mirrors ExpiresAt.
+type EgressRule struct {
+	ID           int64             `json:"id"`
+	WorkspaceUID string            `json:"workspaceUID"`
+	Workspace    string            `json:"workspace"`
+	Grant        egressrules.Grant `json:"grant"`
+	CreatedBy    string            `json:"createdBy"`
+	CreatedAt    time.Time         `json:"createdAt"`
+	ExpiresAt    *time.Time        `json:"expiresAt,omitempty"`
+	RevokedBy    string            `json:"revokedBy,omitempty"`
+	RevokedAt    *time.Time        `json:"revokedAt,omitempty"`
+	RevokeReason string            `json:"revokeReason,omitempty"`
+}
+
+// NewEgressRule adds a rule. Adding a scope that already has an unrevoked
+// rule replaces that rule's expiry instead of adding a row.
+type NewEgressRule struct {
+	WorkspaceUID, Workspace string
+	Grant                   egressrules.Grant
+	// ExpiresAt nil keeps the rule until it is revoked.
+	ExpiresAt            *time.Time
+	Actor, Group, Reason string
+}
+
+// EgressRuleFilter selects rules, newest first.
+type EgressRuleFilter struct {
+	IncludeRevoked bool
+	BeforeID       int64
+	Limit          int
+}
+
+// EgressRuleRevocation withdraws one rule; it is recorded in history in the
+// same transaction.
+type EgressRuleRevocation struct {
+	WorkspaceUID         string
+	RuleID               int64
+	Actor, Group, Reason string
+}
+
 // ApprovalStore keeps exact approvals.
 type ApprovalStore interface {
 	Approvals(ctx context.Context, workspaceUID string, f ApprovalFilter) ([]Approval, error)
@@ -274,6 +321,16 @@ type ApprovalStore interface {
 	// MaxActiveApprovals), the snapshot a proxy enforces and caches.
 	ActiveApprovals(ctx context.Context, workspaceUID string) ([]Approval, error)
 	RevokeApproval(ctx context.Context, r Revocation) (Approval, error)
+}
+
+// EgressRuleStore keeps broad web rules.
+type EgressRuleStore interface {
+	AddEgressRule(ctx context.Context, r NewEgressRule) (EgressRule, error)
+	EgressRules(ctx context.Context, workspaceUID string, f EgressRuleFilter) ([]EgressRule, error)
+	// ActiveEgressRules is every unrevoked rule that has not expired at now
+	// (at most MaxActiveEgressRules), oldest first.
+	ActiveEgressRules(ctx context.Context, workspaceUID string, now time.Time) ([]EgressRule, error)
+	RevokeEgressRule(ctx context.Context, r EgressRuleRevocation) (EgressRule, error)
 }
 
 // ProxySummaryStore keeps per-request proxy summaries.
@@ -295,6 +352,7 @@ type Store interface {
 	HistoryStore
 	RequestStore
 	ApprovalStore
+	EgressRuleStore
 	ProxySummaryStore
 	ImportStore
 	// Ping checks the database is reachable and migrated.
@@ -324,7 +382,7 @@ func (t Target) Validate() error {
 		return errors.New("method must be an upper-case HTTP method")
 	case !strings.HasPrefix(t.Path, "/") || len(t.Path) > 4096 || strings.ContainsAny(t.Path, "?# \t\r\n"):
 		return errors.New("path must be an escaped absolute path without query")
-	case len(t.Fingerprint) > 128:
+	case len(t.Fingerprint) > 256:
 		return errors.New("fingerprint too long")
 	}
 	if p := t.Package; p != nil && (p.Ecosystem == "" || p.Name == "" || p.Version == "" || len(p.Ecosystem)+len(p.Name)+len(p.Version) > 512) {

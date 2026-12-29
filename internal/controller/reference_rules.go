@@ -50,9 +50,11 @@ func policyHosts(cfg proxy.Config) []string {
 }
 
 // withLabelled replaces the labelled rules of cfg with the cell's profile
-// rules followed by the deployment's reference list.
-func (r *Reconciler) withLabelled(cfg proxy.Config, profile []api.HTTPSRule) proxy.Config {
+// rules followed by the deployment's reference list, and sets Ask mode
+// (approvals.go) as the profile asks.
+func (r *Reconciler) withLabelled(cfg proxy.Config, profile []api.HTTPSRule, approvals bool) proxy.Config {
 	cfg.VendorTelemetry = r.Config.VendorTelemetry
+	cfg.Approvals = approvals
 	rules := slices.DeleteFunc(slices.Clone(cfg.Rules), func(rule api.HTTPSRule) bool { return rule.Source != "" })
 	rules = append(rules, profile...)
 	cfg.Rules = append(rules, r.Config.ReferenceRules...)
@@ -63,7 +65,7 @@ func (r *Reconciler) withLabelled(cfg proxy.Config, profile []api.HTTPSRule) pro
 // policy in step with the reference list when only the labelled rules
 // differ. Anything else that differs is left to updateAccessPolicy and the
 // drift checks, unchanged.
-func (r *Reconciler) syncReferenceRules(ctx context.Context, w *api.ProjectWorkspace) error {
+func (r *Reconciler) syncReferenceRules(ctx context.Context, w *api.ProjectWorkspace, approved *approvalState) error {
 	cm := &corev1.ConfigMap{}
 	err := r.Get(ctx, types.NamespacedName{Namespace: namespace(w), Name: "proxy-policy"}, cm)
 	if apierrors.IsNotFound(err) {
@@ -79,11 +81,15 @@ func (r *Reconciler) syncReferenceRules(ctx context.Context, w *api.ProjectWorks
 	if len(cm.Data) != 1 || json.Unmarshal([]byte(cm.Data["policy.json"]), &current) != nil {
 		return errors.New("proxy policy drift detected")
 	}
-	profile, err := r.profileRules(ctx, w)
+	profile, err := r.accessProfile(ctx, w)
 	if err != nil {
 		return err
 	}
-	want := r.withLabelled(current, profile)
+	labelled, err := ProfileRules(profile)
+	if err != nil {
+		return err
+	}
+	want := r.withLabelled(current, labelled, r.approvalsOn(profile))
 	currentRaw, _ := json.Marshal(current)
 	wantRaw, _ := json.Marshal(want)
 	if string(currentRaw) == string(wantRaw) {
@@ -93,8 +99,8 @@ func (r *Reconciler) syncReferenceRules(ctx context.Context, w *api.ProjectWorks
 		return err
 	}
 	ns := namespace(w)
-	oldObjects := r.Network.Objects(ns, string(w.UID), policyHosts(current), proxy.PlainHosts(current.Rules))
-	newObjects := r.Network.Objects(ns, string(w.UID), policyHosts(want), proxy.PlainHosts(want.Rules))
+	oldObjects := r.Network.Objects(ns, string(w.UID), networkHosts(current, approved), proxy.PlainHosts(current.Rules))
+	newObjects := r.Network.Objects(ns, string(w.UID), networkHosts(want, approved), proxy.PlainHosts(want.Rules))
 	if len(oldObjects) != len(newObjects) {
 		return errors.New("network provider changed during reference update")
 	}

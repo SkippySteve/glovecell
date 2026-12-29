@@ -530,6 +530,136 @@ func (p *Postgres) RevokeApproval(ctx context.Context, r Revocation) (Approval, 
 	return out, err
 }
 
+const ruleColumns = `id, workspace_uid, workspace, grant_json, created_by, created_at, expires_at, coalesce(revoked_by, ''), revoked_at, revoke_reason`
+
+func scanRule(row pgx.Row) (EgressRule, error) {
+	var r EgressRule
+	var raw []byte
+	if err := row.Scan(&r.ID, &r.WorkspaceUID, &r.Workspace, &raw, &r.CreatedBy, &r.CreatedAt, &r.ExpiresAt, &r.RevokedBy, &r.RevokedAt, &r.RevokeReason); err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(raw, &r.Grant); err != nil {
+		return r, fmt.Errorf("stored rule %d does not parse: %w", r.ID, err)
+	}
+	r.CreatedAt = r.CreatedAt.UTC()
+	for _, t := range []**time.Time{&r.ExpiresAt, &r.RevokedAt} {
+		if *t != nil {
+			u := (**t).UTC()
+			*t = &u
+		}
+	}
+	return r, nil
+}
+
+func (p *Postgres) queryRules(ctx context.Context, q string, args ...any) ([]EgressRule, error) {
+	rows, err := p.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, classify(err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (EgressRule, error) { return scanRule(row) })
+	return out, classify(err)
+}
+
+// AddEgressRule implements EgressRuleStore.
+func (p *Postgres) AddEgressRule(ctx context.Context, n NewEgressRule) (EgressRule, error) {
+	g, err := normalizeRule(n, time.Now())
+	if err != nil {
+		return EgressRule{}, err
+	}
+	raw, _ := json.Marshal(g)
+	var expires *time.Time
+	if n.ExpiresAt != nil {
+		t := time.Unix(g.Expires, 0).UTC()
+		expires = &t
+	}
+	var out EgressRule
+	err = p.inTx(ctx, func(tx pgx.Tx) error {
+		if err := workspaceLock(ctx, tx, n.WorkspaceUID); err != nil {
+			return err
+		}
+		r, err := scanRule(tx.QueryRow(ctx, `UPDATE egress_rules SET grant_json = $3, expires_at = $4
+WHERE workspace_uid = $1 AND scope_id = $2 AND revoked_at IS NULL RETURNING `+ruleColumns, n.WorkspaceUID, g.ID, raw, expires))
+		replaced := err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if !replaced {
+			var live int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM egress_rules WHERE workspace_uid = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())", n.WorkspaceUID).Scan(&live); err != nil {
+				return err
+			}
+			if live >= MaxActiveEgressRules {
+				return fmt.Errorf("%w: %d active rules for this workspace", ErrLimit, live)
+			}
+			r, err = scanRule(tx.QueryRow(ctx, `INSERT INTO egress_rules (workspace_uid, workspace, scope_id, kind, host, grant_json, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+ruleColumns, n.WorkspaceUID, n.Workspace, g.ID, g.Kind, g.Host, raw, n.Actor, expires))
+			if err != nil {
+				return err
+			}
+		}
+		out = r
+		_, err = tx.Exec(ctx, insertEvent, eventArgs(ruleAddedEvent(r, n, replaced))...)
+		return err
+	})
+	return out, err
+}
+
+// EgressRules implements EgressRuleStore.
+func (p *Postgres) EgressRules(ctx context.Context, uid string, f EgressRuleFilter) ([]EgressRule, error) {
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
+	q := "SELECT " + ruleColumns + " FROM egress_rules WHERE workspace_uid = $1"
+	args := []any{uid}
+	if !f.IncludeRevoked {
+		q += " AND revoked_at IS NULL"
+	}
+	if f.BeforeID > 0 {
+		args = append(args, f.BeforeID)
+		q += fmt.Sprintf(" AND id < $%d", len(args))
+	}
+	args = append(args, limit(f.Limit))
+	q += fmt.Sprintf(" ORDER BY id DESC LIMIT $%d", len(args))
+	return p.queryRules(ctx, q, args...)
+}
+
+// ActiveEgressRules implements EgressRuleStore.
+func (p *Postgres) ActiveEgressRules(ctx context.Context, uid string, now time.Time) ([]EgressRule, error) {
+	if err := p.ready(); err != nil {
+		return nil, err
+	}
+	return p.queryRules(ctx, "SELECT "+ruleColumns+" FROM egress_rules WHERE workspace_uid = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2) ORDER BY id LIMIT $3", uid, now.UTC(), MaxActiveEgressRules)
+}
+
+// RevokeEgressRule implements EgressRuleStore.
+func (p *Postgres) RevokeEgressRule(ctx context.Context, v EgressRuleRevocation) (EgressRule, error) {
+	if v.WorkspaceUID == "" || v.RuleID <= 0 || v.Actor == "" {
+		return EgressRule{}, fmt.Errorf("%w: revocation needs workspace, rule and actor", ErrInvalid)
+	}
+	var out EgressRule
+	err := p.inTx(ctx, func(tx pgx.Tx) error {
+		if err := workspaceLock(ctx, tx, v.WorkspaceUID); err != nil {
+			return err
+		}
+		r, err := scanRule(tx.QueryRow(ctx, "SELECT "+ruleColumns+" FROM egress_rules WHERE workspace_uid = $1 AND id = $2 FOR UPDATE", v.WorkspaceUID, v.RuleID))
+		if err != nil {
+			return err
+		}
+		if r.RevokedAt != nil {
+			out = r
+			return fmt.Errorf("%w: rule already revoked", ErrConflict)
+		}
+		out, err = scanRule(tx.QueryRow(ctx, "UPDATE egress_rules SET revoked_by = $3, revoked_at = now(), revoke_reason = $4 WHERE workspace_uid = $1 AND id = $2 RETURNING "+ruleColumns,
+			v.WorkspaceUID, v.RuleID, v.Actor, v.Reason))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, insertEvent, eventArgs(ruleRevokedEvent(out, v))...)
+		return err
+	})
+	return out, err
+}
+
 // RecordProxySummaries implements ProxySummaryStore.
 func (p *Postgres) RecordProxySummaries(ctx context.Context, s []ProxySummary) (int, error) {
 	if len(s) > MaxPageSize {

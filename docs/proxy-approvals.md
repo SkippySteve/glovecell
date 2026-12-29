@@ -6,9 +6,9 @@ cell proxy reads approvals from one document, separate from the project's
 pinned policy, on every request, so an approval works on the agent's next
 request and a removed one stops working on the next request after it.
 
-Approvals are **off** unless the proxy's policy sets `approvals: true`. The
-controller does not set it yet; until it does, the document is ignored even
-if it exists.
+Approvals are **off** unless the proxy's policy sets `approvals: true`; the
+controller sets it only in Ask mode ([below](#in-a-project-cell)). Without
+it the document is ignored even if it exists.
 
 ## Kinds
 
@@ -94,11 +94,68 @@ disappears or turns invalid quarantines the proxy.
 `ExactRequest` computes an exact approval from a request, so a store that
 records a refused request can offer approving exactly that request.
 
-## Not yet
+## Refused requests
 
-- The controller does not write the document or set `approvals: true`, and
-  the console has no approve button. In a cluster cell, the controller must
-  also open DNS and port 443 for an approved name in the cell's network
-  policy before an approval can reach it.
-- The proxy keeps no list of refused requests to approve from; refusals are
-  counted in its metrics only.
+With approvals on, the proxy keeps a short list of the requests it refused
+that an approval could admit, so a person has something to approve from:
+
+- a request to an inspected host: method, host, path and the three digests
+  of its exact approval (never the query, body or header values);
+- a `CONNECT` to a host no rule covers: the host name only, refused before
+  any certificate or DNS lookup.
+
+Nothing is recorded for hosts no approval may reach (above), ports other
+than 443, IP addresses, or paths over 2 KiB. Repeats of the same request add
+to its count. The list holds at most 128 entries, the oldest going first,
+and is emptied when it is read (the `refusals` op of
+`agent-project-controller download-grant`, run in the proxy container).
+
+## In a project cell
+
+Ask mode is off unless the deployment sets `EGRESS_APPROVALS_ENABLED=true`
+(chart `config.EGRESS_APPROVALS_ENABLED`). It needs the database and the
+worker exec role; the controller refuses to start otherwise. With it on,
+every project whose access profile sets `approveRequests` is in Ask mode,
+and the console offers the Ask level for projects
+([access levels](access-levels.md#ask-mode-for-project-sandboxes)).
+
+1. **Refusals become requests.** About every 30 seconds the controller reads
+   each running Ask-mode proxy's refused list over the exec channel it
+   already uses for downloads, and files every entry as a pending access
+   request (`requestedBy: proxy`). The phone notification, when configured,
+   says a request is waiting; it is rate limited per hour.
+2. **A person decides.** An approver approves or denies the request in the
+   console, or adds a broad web rule (a path pattern on one host, a whole host
+   or a `*.domain`) for a day, a week, a month or until removed. Everything is
+   recorded with the approver and reason ([database](database.md)).
+3. **The proxy and network follow.** The controller writes the active
+   approvals and rules into the proxy's `egress-approvals` gateway file and
+   lists the approved names in the proxy's network policy, so DNS and port
+   443 open for exactly those names. The network widens before the document
+   is written and narrows after it changes, so neither layer admits more than
+   the other. An approval takes effect within seconds and without a restart;
+   switching Ask mode on or off restarts the proxy once.
+
+What an approval admits in a project cell:
+
+| Approved | Admits |
+| --- | --- |
+| An exact refused request | That one request again, byte for byte (the newest 128 such approvals). |
+| A refused `CONNECT` to a host | `GET` and `HEAD` on every path of that host. Anything else to it is refused and filed again as an exact request. |
+| A `GET` or `HEAD` filed through the API without digests | `GET` and `HEAD` on exactly that path; never a pattern. Other methods without digests admit nothing. |
+| A broad web rule | What the rule says, until it expires or is removed. |
+
+Limits:
+
+- A `*.domain` rule covers every depth in the proxy, but the cluster's
+  admission policy lets a network policy name only one level of wildcard
+  (`*.cdn.example.com` matches `a.cdn.example.com`, not
+  `a.b.cdn.example.com`). Deeper names stay blocked at the network layer;
+  add a rule for the deeper domain.
+- A request with a body over 1 MiB has no exact approval; it is not filed,
+  and only a broad rule admits it.
+- When Ask mode is switched off, the document is emptied (not removed, which
+  the runtime guard would treat as tampering) and the approved names leave
+  the network policy.
+- While the database is down, the proxy keeps the document it has and
+  refusals stay in its list until the next read.

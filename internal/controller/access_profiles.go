@@ -93,14 +93,6 @@ func (r *Reconciler) accessProfile(ctx context.Context, w *api.ProjectWorkspace)
 	return p, nil
 }
 
-func (r *Reconciler) profileRules(ctx context.Context, w *api.ProjectWorkspace) ([]api.HTTPSRule, error) {
-	p, err := r.accessProfile(ctx, w)
-	if err != nil {
-		return nil, err
-	}
-	return ProfileRules(p)
-}
-
 // GrantDecision is the controller's verdict on one grant.
 type GrantDecision struct {
 	Grant   *api.AccessGrant

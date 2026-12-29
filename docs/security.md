@@ -209,6 +209,27 @@ whose other egress you would trust with it. Deployments should add admission
 policies that keep `providers` proxy-only TCP 443 to the reviewed hosts and
 confine the broker's exec to the owner pods.
 
+## Ask mode approvals
+
+Ask mode is off unless `EGRESS_APPROVALS_ENABLED=true`
+([proxy approvals](proxy-approvals.md#in-a-project-cell)).
+
+- **A person decides.** Refused requests become pending requests; only an
+  OIDC approver approves one or adds a web rule, and each change is recorded
+  with the approver, group and reason. The automation token never approves.
+- **Nothing reaches a protected host.** No approval or rule covers a host
+  where the proxy adds credentials, a model provider, a telemetry host, a
+  private host or a host the platform floor denies; the console refuses such
+  rules, the controller leaves such names out of the network policy and the
+  proxy skips them.
+- **Tight by default.** An exact approval admits one request byte for byte.
+  Approving a host that was refused before inspection admits only `GET` and
+  `HEAD` there. What the proxy records to approve from holds names, paths and
+  digests, never query, body or header values.
+- **Both layers agree.** The network policy widens before the proxy's
+  approvals document and narrows after it; a drifted network policy stops the
+  update.
+
 ## Downloads into a sandbox
 
 "Download into sandbox" is off unless `DOWNLOADS_ENABLED=true`. It never

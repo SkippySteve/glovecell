@@ -22,7 +22,11 @@ const HTTPSLedgerKey = "https-policy"
 // policyConfiguration keeps mandatory repository grants separate from optional egress.
 func (r *Reconciler) policyConfiguration(ctx context.Context, w *api.ProjectWorkspace, https []api.HTTPSRule) (proxy.Config, error) {
 	// The cell's access profile adds labelled, read-only rules (access_profiles.go).
-	profile, err := r.profileRules(ctx, w)
+	profile, err := r.accessProfile(ctx, w)
+	if err != nil {
+		return proxy.Config{}, err
+	}
+	labelled, err := ProfileRules(profile)
 	if err != nil {
 		return proxy.Config{}, err
 	}
@@ -97,7 +101,7 @@ func (r *Reconciler) policyConfiguration(ctx context.Context, w *api.ProjectWork
 		cfg.Rules = append(cfg.Rules, api.HTTPSRule{Host: r.ReaderRoute.Host, Methods: []string{"GET", "HEAD"}, Paths: []string{"/k8s"}}, api.HTTPSRule{Host: r.ReaderRoute.Host, Methods: []string{"POST"}, Paths: []string{"/mcp"}})
 	}
 	// Profile rules, then the deployment's reference rules, come last (reference_rules.go).
-	cfg = r.withLabelled(cfg, profile)
+	cfg = r.withLabelled(cfg, labelled, r.approvalsOn(profile))
 	return cfg, proxy.Validate(cfg)
 }
 
@@ -130,7 +134,7 @@ func repositoriesOnlyAdded(previous, current []api.RepositoryProject) bool {
 // updateAccessPolicy accepts only a saved policy transition with all project processes stopped.
 // The ledger remains on the old policy until objects() succeeds. After interruption, each
 // resource must match either that old policy or the requested policy; arbitrary drift fails closed.
-func (r *Reconciler) updateAccessPolicy(ctx context.Context, w *api.ProjectWorkspace, ledger *corev1.Secret) error {
+func (r *Reconciler) updateAccessPolicy(ctx context.Context, w *api.ProjectWorkspace, ledger *corev1.Secret, approved *approvalState) error {
 	var previous []api.HTTPSRule
 	desired, err := r.policyConfiguration(ctx, w, w.Spec.HTTPS)
 	if err != nil {
@@ -211,7 +215,7 @@ func (r *Reconciler) updateAccessPolicy(ctx context.Context, w *api.ProjectWorks
 			return errors.New("waiting for worker and proxy processes to stop before applying access")
 		}
 	}
-	if err = r.applyAccessPolicyObjects(ctx, w, cm, cmErr, old, desired, oldRaw, desiredRaw); err != nil {
+	if err = r.applyAccessPolicyObjects(ctx, w, cm, cmErr, old, desired, oldRaw, desiredRaw, approved); err != nil {
 		return err
 	}
 	// Live enrollment: proxy reads policy at start, so bounce it after the widen.
@@ -223,9 +227,9 @@ func (r *Reconciler) updateAccessPolicy(ctx context.Context, w *api.ProjectWorks
 
 // applyAccessPolicyObjects widens or replaces network + proxy-policy when each
 // resource still matches the previous or requested policy (tamper fails closed).
-func (r *Reconciler) applyAccessPolicyObjects(ctx context.Context, w *api.ProjectWorkspace, cm *corev1.ConfigMap, cmErr error, old, desired proxy.Config, oldRaw, desiredRaw []byte) error {
-	oldObjects := r.Network.Objects(namespace(w), string(w.UID), policyHosts(old), proxy.PlainHosts(old.Rules))
-	newObjects := r.Network.Objects(namespace(w), string(w.UID), policyHosts(desired), proxy.PlainHosts(desired.Rules))
+func (r *Reconciler) applyAccessPolicyObjects(ctx context.Context, w *api.ProjectWorkspace, cm *corev1.ConfigMap, cmErr error, old, desired proxy.Config, oldRaw, desiredRaw []byte, approved *approvalState) error {
+	oldObjects := r.Network.Objects(namespace(w), string(w.UID), networkHosts(old, approved), proxy.PlainHosts(old.Rules))
+	newObjects := r.Network.Objects(namespace(w), string(w.UID), networkHosts(desired, approved), proxy.PlainHosts(desired.Rules))
 	if len(oldObjects) != len(newObjects) {
 		return errors.New("network provider changed during access update")
 	}

@@ -22,7 +22,7 @@ func TestVendorTelemetryToggleAndInterruptedRestart(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		r.Config.VendorTelemetry = enabled
 		_, current := proxyPolicy(t, r, w)
-		want := r.withLabelled(current, nil)
+		want := r.withLabelled(current, nil, false)
 		if want.VendorTelemetry != enabled {
 			t.Fatal("controller switch did not reach proxy policy")
 		}
@@ -88,7 +88,7 @@ func TestVendorTelemetryToggleAndInterruptedRestart(t *testing.T) {
 func TestVendorTelemetryPolicySerialization(t *testing.T) {
 	r, _, _ := fixture(t)
 	r.Config.VendorTelemetry = true
-	cfg := r.withLabelled(proxy.Config{Rules: []api.HTTPSRule{{Host: "git.example.com", Methods: []string{"GET"}, Paths: []string{"/"}}}}, nil)
+	cfg := r.withLabelled(proxy.Config{Rules: []api.HTTPSRule{{Host: "git.example.com", Methods: []string{"GET"}, Paths: []string{"/"}}}}, nil, false)
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
