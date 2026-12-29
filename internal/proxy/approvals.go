@@ -139,7 +139,7 @@ func (a ExactApproval) validate() error {
 	if !approvalMethod(a.Method) {
 		return errors.New("exact approval: unsupported method")
 	}
-	if !strings.HasPrefix(a.Path, "/") || len(a.Path) > maxApprovalPathLen || !pathSafe(a.Path) || strings.ContainsAny(a.Path, "%?#") || strings.IndexFunc(a.Path, func(r rune) bool { return r < 0x21 || r == 0x7f }) >= 0 {
+	if !approvalPath(a.Path) {
 		return errors.New("exact approval: invalid path")
 	}
 	if !sha256Hex.MatchString(a.Query) || !sha256Hex.MatchString(a.Body) || !sha256Hex.MatchString(a.Headers) {
@@ -152,6 +152,11 @@ func (a ExactApproval) validate() error {
 		return errors.New("exact approval: ID does not match its scope")
 	}
 	return nil
+}
+
+// approvalPath: the paths an exact approval may name.
+func approvalPath(p string) bool {
+	return strings.HasPrefix(p, "/") && len(p) <= maxApprovalPathLen && pathSafe(p) && !strings.ContainsAny(p, "%?#") && strings.IndexFunc(p, func(r rune) bool { return r < 0x21 || r == 0x7f }) < 0
 }
 
 // approvalMethod: the methods an exact approval may name.
@@ -284,7 +289,8 @@ func (s *Server) ruleApproved(host, method, path string) bool {
 
 // exactApproved reports whether an exact approval admits req. It reads up to
 // 1 MiB of the body to compare it; when the request is admitted the body is
-// replaced by the bytes read. A refused request's body is spent.
+// replaced by the bytes read, otherwise they are put back in front of the
+// rest, so the refusal list hashes the same body.
 func (s *Server) exactApproved(host string, req *http.Request) bool {
 	a := s.approvals()
 	if a == nil || !s.approvable(host) {
@@ -303,6 +309,7 @@ func (s *Server) exactApproved(host string, req *http.Request) bool {
 	}
 	body, err := io.ReadAll(io.LimitReader(req.Body, maxApprovalBody+1))
 	if err != nil || len(body) > maxApprovalBody {
+		req.Body = readCloser{io.MultiReader(bytes.NewReader(body), req.Body), req.Body}
 		return false
 	}
 	want := ExactRequest(host, req, body)
@@ -316,7 +323,14 @@ func (s *Server) exactApproved(host string, req *http.Request) bool {
 			return true
 		}
 	}
+	req.Body = readCloser{bytes.NewReader(body), req.Body}
 	return false
+}
+
+// readCloser reads from Reader and closes the original body.
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 // keepExactHeaders removes every header an exact approval did not cover, and
