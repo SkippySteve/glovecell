@@ -22,6 +22,7 @@ type Memory struct {
 	keys      map[string]bool
 	requests  []AccessRequest
 	approvals []Approval
+	rules     []EgressRule
 	summaries []ProxySummary
 	imports   map[string]int
 }
@@ -362,6 +363,124 @@ func (m *Memory) RevokeApproval(_ context.Context, r Revocation) (Approval, erro
 		return copyApproval(*a), nil
 	}
 	return Approval{}, ErrNotFound
+}
+
+func copyRule(r EgressRule) EgressRule {
+	r.Grant.Methods = slices.Clone(r.Grant.Methods)
+	if r.ExpiresAt != nil {
+		t := *r.ExpiresAt
+		r.ExpiresAt = &t
+	}
+	if r.RevokedAt != nil {
+		t := *r.RevokedAt
+		r.RevokedAt = &t
+	}
+	return r
+}
+
+func ruleLive(r EgressRule, now time.Time) bool {
+	return r.RevokedAt == nil && (r.ExpiresAt == nil || now.Before(*r.ExpiresAt))
+}
+
+// AddEgressRule implements EgressRuleStore.
+func (m *Memory) AddEgressRule(_ context.Context, n NewEgressRule) (EgressRule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return EgressRule{}, err
+	}
+	now := m.now()
+	g, err := normalizeRule(n, now)
+	if err != nil {
+		return EgressRule{}, err
+	}
+	var expires *time.Time
+	if n.ExpiresAt != nil {
+		t := time.Unix(g.Expires, 0).UTC()
+		expires = &t
+	}
+	live := 0
+	for i := range m.rules {
+		r := &m.rules[i]
+		if r.WorkspaceUID != n.WorkspaceUID || r.RevokedAt != nil {
+			continue
+		}
+		if r.Grant.ID == g.ID {
+			r.Grant, r.ExpiresAt = g, expires
+			m.appendLocked(ruleAddedEvent(*r, n, true))
+			return copyRule(*r), nil
+		}
+		if ruleLive(*r, now) {
+			live++
+		}
+	}
+	if live >= MaxActiveEgressRules {
+		return EgressRule{}, fmt.Errorf("%w: %d active rules for this workspace", ErrLimit, live)
+	}
+	r := EgressRule{ID: m.id(), WorkspaceUID: n.WorkspaceUID, Workspace: n.Workspace, Grant: g, CreatedBy: n.Actor, CreatedAt: now, ExpiresAt: expires}
+	m.rules = append(m.rules, r)
+	m.appendLocked(ruleAddedEvent(r, n, false))
+	return copyRule(r), nil
+}
+
+// EgressRules implements EgressRuleStore.
+func (m *Memory) EgressRules(_ context.Context, uid string, f EgressRuleFilter) ([]EgressRule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	out := []EgressRule{}
+	for i := len(m.rules) - 1; i >= 0 && len(out) < limit(f.Limit); i-- {
+		r := m.rules[i]
+		if r.WorkspaceUID != uid || !f.IncludeRevoked && r.RevokedAt != nil || f.BeforeID > 0 && r.ID >= f.BeforeID {
+			continue
+		}
+		out = append(out, copyRule(r))
+	}
+	return out, nil
+}
+
+// ActiveEgressRules implements EgressRuleStore.
+func (m *Memory) ActiveEgressRules(_ context.Context, uid string, now time.Time) ([]EgressRule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	out := []EgressRule{}
+	for _, r := range m.rules {
+		if r.WorkspaceUID == uid && ruleLive(r, now) && len(out) < MaxActiveEgressRules {
+			out = append(out, copyRule(r))
+		}
+	}
+	return out, nil
+}
+
+// RevokeEgressRule implements EgressRuleStore.
+func (m *Memory) RevokeEgressRule(_ context.Context, v EgressRuleRevocation) (EgressRule, error) {
+	if v.WorkspaceUID == "" || v.RuleID <= 0 || v.Actor == "" {
+		return EgressRule{}, fmt.Errorf("%w: revocation needs workspace, rule and actor", ErrInvalid)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(); err != nil {
+		return EgressRule{}, err
+	}
+	for i := range m.rules {
+		r := &m.rules[i]
+		if r.WorkspaceUID != v.WorkspaceUID || r.ID != v.RuleID {
+			continue
+		}
+		if r.RevokedAt != nil {
+			return copyRule(*r), fmt.Errorf("%w: rule already revoked", ErrConflict)
+		}
+		now := m.now()
+		r.RevokedAt, r.RevokedBy, r.RevokeReason = &now, v.Actor, v.Reason
+		m.appendLocked(ruleRevokedEvent(*r, v))
+		return copyRule(*r), nil
+	}
+	return EgressRule{}, ErrNotFound
 }
 
 // RecordProxySummaries implements ProxySummaryStore.

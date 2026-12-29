@@ -40,7 +40,7 @@ func TestMigrationsUpAndIdempotent(t *testing.T) {
 		}
 	}
 	v, err := p.SchemaVersion(ctx)
-	if err != nil || v != 1 {
+	if err != nil || v != 2 {
 		t.Fatalf("schema version %d %v", v, err)
 	}
 	if err := p.Ping(ctx); err != nil {
