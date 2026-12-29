@@ -22,12 +22,29 @@ import (
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/store"
 )
 
+// CellWaker asks the controller to reconcile one cell now
+// (controller.ApprovalNotifier).
+type CellWaker interface{ Changed(cell string) }
+
+// changed wakes the controller for a cell when Ask mode has a waker.
+func (d *Database) changed(cell string) {
+	if d != nil && d.Changes != nil {
+		d.Changes.Changed(cell)
+	}
+}
+
 // Database is the console's view of the controller database (D13 item 2):
 // access requests, exact approvals and proxy summaries. Nil turns the
 // endpoints into refusals that explain no database is configured.
 type Database struct {
 	Store   store.Store
 	Monitor *store.Monitor
+	// Ask turns on Ask mode for project cells (EGRESS_APPROVALS_ENABLED):
+	// the Ask level, broad web rules (egress_rules.go) and the refusal
+	// collector (refusals.go). Changes wakes the controller for a cell
+	// after a decision, revocation or rule change.
+	Ask     bool
+	Changes CellWaker
 
 	mu sync.Mutex
 	// cache holds the last active-approval snapshot read per workspace UID,
@@ -266,6 +283,9 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	slog.InfoContext(ctx, "access decision recorded", "workspace", obj.Name, "workspace_uid", string(obj.UID), "request", id, "decision", body.Decision,
 		"actor", actor, "approver_group", group, "host", req.Target.Host, "method", req.Target.Method, "path", req.Target.Path, "trace_id", span.SpanContext().TraceID().String())
 	s.Database.refresh(ctx, string(obj.UID))
+	if approve {
+		s.Database.changed(obj.Name)
+	}
 	writeJSON(w, map[string]any{"request": req, "approval": approval})
 }
 
@@ -347,6 +367,7 @@ func (s *Server) revokeApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(ctx, "approval revoked", "workspace", obj.Name, "workspace_uid", string(obj.UID), "approval", id, "actor", actor, "approver_group", group, "host", a.Target.Host)
 	s.Database.refresh(ctx, string(obj.UID))
+	s.Database.changed(obj.Name)
 	writeJSON(w, a)
 }
 

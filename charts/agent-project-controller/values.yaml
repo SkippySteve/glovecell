@@ -266,6 +266,12 @@ config:
   DOWNLOADS_ENABLED: 'false'
   DOWNLOAD_MAX_BYTES: ''
   DOWNLOAD_TIMEOUT: ''
+  # Ask mode for project sandboxes (docs/proxy-approvals.md): the proxy
+  # records refused requests, the console lists them for approval and
+  # approvers add broad web rules. Off unless 'true'. When on, every project
+  # whose access profile sets approveRequests is in Ask mode. Uses the worker
+  # exec role to pull refusals from the project proxies.
+  EGRESS_APPROVALS_ENABLED: 'false'
   # Brokered subscription providers per project (docs/brokered-providers.md).
   # <namespace>/<secret> written by the provider broker in lease mode. Empty
   # turns spec.providers off. Requires NETWORK_PROVIDER=cilium.

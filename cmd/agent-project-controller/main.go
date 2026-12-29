@@ -121,6 +121,36 @@ func vendorTelemetryFromEnv() (bool, error) {
 	}
 }
 
+// egressApprovalsFromEnv reads the Ask mode switch (docs/proxy-approvals.md).
+// It is off unless EGRESS_APPROVALS_ENABLED=true and needs the database, which
+// holds the requests, approvals and broad rules, and the worker exec role, with
+// which the controller pulls refusals from the project proxies.
+func egressApprovalsFromEnv(database bool) (bool, error) {
+	switch env("EGRESS_APPROVALS_ENABLED", "false") {
+	case "false":
+		return false, nil
+	case "true":
+		if !database {
+			return false, errors.New("EGRESS_APPROVALS_ENABLED requires DATABASE_URL_FILE")
+		}
+		if os.Getenv("WORKER_EXEC_CLUSTER_ROLE") == "" {
+			return false, errors.New("EGRESS_APPROVALS_ENABLED requires WORKER_EXEC_CLUSTER_ROLE")
+		}
+		return true, nil
+	default:
+		return false, errors.New("EGRESS_APPROVALS_ENABLED must be true or false")
+	}
+}
+
+// execIn runs a command in a container of a project pod with the
+// controller's own credentials (the worker exec role bound per project
+// namespace).
+func execIn(config *rest.Config) func(ctx context.Context, namespace, pod, container string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return func(ctx context.Context, namespace, pod, container string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		return connect.ExecInContainer(ctx, config, namespace, pod, container, command, stdin, stdout, stderr, false)
+	}
+}
+
 func proxyRuntimeGuardFromEnv() (bool, error) {
 	switch env("PROXY_RUNTIME_GUARD_ENABLED", "false") {
 	case "true":
@@ -308,9 +338,7 @@ func downloadsFromEnv(provider network.Provider, config *rest.Config) (*web.Down
 		}
 		d.Timeout = t
 	}
-	d.Exec = func(ctx context.Context, namespace, pod, container string, command []string, stdin io.Reader, stdout, stderr io.Writer) error {
-		return connect.ExecInContainer(ctx, config, namespace, pod, container, command, stdin, stdout, stderr, false)
-	}
+	d.Exec = execIn(config)
 	return d, nil
 }
 func positiveID(key string) (int64, error) {
@@ -760,7 +788,18 @@ func run(ctx context.Context) error {
 		reconciler.AuditLog = auditLog
 		go monitor.Run(ctx)
 		go auditLog.Run(ctx, 30*time.Second)
-	} else {
+	}
+	asks, e := egressApprovalsFromEnv(db != nil)
+	if e != nil {
+		return e
+	}
+	if asks {
+		// Ask mode: approvals and broad rules reach the project proxies
+		// and their network policies (internal/controller/approvals.go).
+		reconciler.Approvals = db
+		reconciler.ApprovalChanges = controller.NewApprovalNotifier(ns)
+	}
+	if db == nil {
 		slog.Warn("no database configured (DATABASE_URL_FILE): history stays in audit ConfigMaps, and approvals and access requests are refused; PostgreSQL is required (docs/database.md)")
 	}
 	// Orchestrator adapters an OrchestratorClass may name. Orca is either the
@@ -870,7 +909,10 @@ func run(ctx context.Context) error {
 		}
 	}
 	if db != nil {
-		server.Database = &web.Database{Store: db, Monitor: monitor}
+		server.Database = &web.Database{Store: db, Monitor: monitor, Ask: asks}
+		if reconciler.ApprovalChanges != nil {
+			server.Database.Changes = reconciler.ApprovalChanges
+		}
 	}
 	server.Reference = web.Reference{Digest: reconciler.Config.ReferenceDigest, Rules: reconciler.Config.ReferenceRules}
 	if reconciler.ProviderLeases != nil {
@@ -915,6 +957,9 @@ func run(ctx context.Context) error {
 		return e
 	}
 	go server.Notifier.Run(ctx)
+	if asks {
+		go (&web.RefusalCollector{Server: server, Exec: execIn(config)}).Run(ctx)
+	}
 	if os.Getenv("OIDC_ISSUER") != "" {
 		clientSecret, err := secret("OIDC_CLIENT_SECRET_FILE")
 		if err != nil {
