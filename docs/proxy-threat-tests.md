@@ -27,6 +27,9 @@ grants, package rules, WebSocket over HTTP/2) lands with the rows marked
 | Provider hosts as a free pass | A model provider's host is exempt from method and path rules. | Provider hosts get only their provider's routes, with the cell's own stand-in token; anything else is refused. | `TestAPIProviderRefusals`, `TestBrokeredRouteNeedsOptInLiveGrantAndMatchingToken` |
 | Refusals as a reflection channel | A refusal that echoes the request lets the agent bounce data off the proxy. | A refusal names a reason code and guidance only, never the request or the rules. | `TestThreatRefusalsDoNotReflect`, `TestRefusalsNameTheReason` |
 | One client starving the rest | One busy client holds every slot. | The proxy runs per cell, so its limits (32 tunnels, 8 WebSockets) bound that cell alone. | `TestWebSocketLimit` |
+| Refused-request records as a leak | Recording refused requests for approval stores what the agent sent, such as a token in a query or a body. | The proxy keeps only the method, host, path and SHA-256 digests; a refused `CONNECT` to an unknown host is recorded by name, before any certificate or lookup; nothing is recorded for protected hosts, IP addresses or other ports. | `TestRefusalsRecordWhatApprovalWouldAdmit`, `TestRefusalsOnlyWhereApprovalCouldAdmit` |
+| Audit back-pressure | A flood of refused requests fills a shared queue and stops allowed traffic, or slips under the counters. | The refused list is per cell and holds at most 128 entries (the oldest go, repeats are counted), skipping paths over 2 KiB; at most 1024 pending requests per cell are filed, and notifications are rate limited per hour. Every refusal is still counted in the proxy's metrics. | `TestRefusalsBounded`, `TestRefusalsLargeBody`, `TestRefusalCollectorFilesRequests` |
+| Approvals wider in the network than in the proxy | An approved name opens in the cell's network policy before the proxy checks it, or stays open after it is revoked. | The controller widens the network policy before it writes the approvals document and narrows it after, writes nothing while the network policy has drifted, and never lists a protected host. | `TestAskModeApprovalsReachProxyAndNetwork`, `TestApprovalNetworkHosts` |
 
 ## With the feature
 
@@ -36,7 +39,6 @@ grants, package rules, WebSocket over HTTP/2) lands with the rows marked
 | Unmetered pass-through | TLS pass-through, LAN and TCP grants | Byte counts, an idle and a lifetime limit, a per-cell cap, and an audit record with the name, the address and the bytes, labelled "not inspected". |
 | Reusable approvals | Exact approvals | The approval covers everything that changes the request's meaning: method, path, the exact forwarded query and body, and any header outside a fixed allowed set. |
 | Self-granted access | Learning windows | Learned access is limited to the window, reviewable, and expires unless a person keeps it; the agent cannot make it permanent. |
-| Audit back-pressure | Approvals store | A flood of refused requests cannot fill a shared queue and stop allowed traffic, or slip under the counters. |
 | WebSocket over HTTP/2 | Extended `CONNECT` | The same `WEBSOCKET` gate, limits and lifetime as HTTP/1.1, and frame counts and sizes in the audit. |
 
 ## Outside the proxy's view
