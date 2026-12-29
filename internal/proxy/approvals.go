@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/egressrules"
+	"git.cluster.aimingupward.com/steve/agent-project-controller/internal/githubpolicy"
 )
 
 // Approvals are access a person granted on top of the project's fixed rules:
@@ -122,6 +123,18 @@ func ExactRequest(host string, req *http.Request, body []byte) ExactApproval {
 	a.ID = a.scopeID()
 	return a
 }
+
+// NewExactApproval builds an exact approval from a stored record: the host,
+// method and path, and the three digests ExactRequest computed. The ID
+// follows from them; Validate says whether the proxy would accept it.
+func NewExactApproval(host, method, path, query, body, headers string) ExactApproval {
+	a := ExactApproval{Host: host, Method: method, Path: path, Query: query, Body: body, Headers: headers}
+	a.ID = a.scopeID()
+	return a
+}
+
+// Validate checks an exact approval as ParseApprovals does.
+func (a ExactApproval) Validate() error { return a.validate() }
 
 func (a ExactApproval) scopeID() string {
 	raw, _ := json.Marshal([]string{a.Host, a.Method, a.Path, a.Query, a.Body, a.Headers})
@@ -238,12 +251,101 @@ func (s *Server) approvals() *Approvals {
 // trailing dot, the checks below compare names as written, so
 // "api.example.com." must not pass them as a different host.
 func (s *Server) approvable(host string) bool {
+	return ApprovalHostAllowed(s.Config, host) && !s.credentialHost(host)
+}
+
+// ApprovalHostAllowed reports whether an approval may ever name host under
+// policy c, judged from the policy alone: a canonical public name that the
+// platform floor does not deny and that is not a model provider, a GitHub
+// host, the reader, a vendor telemetry host or a private host exception. The
+// proxy adds the hosts its live state protects (API providers, brokered
+// GitHub); the controller uses this to decide which approved names the
+// network policy lists.
+func ApprovalHostAllowed(c Config, host string) bool {
 	return egressrules.ValidHost(host) == nil &&
-		!PlatformDenied(s.Config.Platform, host) &&
-		!deniedBelow(s.Config.Platform.DenyAlways, host) &&
-		!s.credentialHost(host) &&
+		!PlatformDenied(c.Platform, host) &&
+		!deniedBelow(c.Platform.DenyAlways, host) &&
+		!(c.Reader != nil && host == c.Reader.Host) &&
+		providerForHost(host) == "" &&
+		!slices.Contains(ManagedProviderHosts(), host) &&
+		!slices.Contains(githubpolicy.Hosts, host) &&
 		!slices.Contains(VendorTelemetryHosts(), host) &&
-		!slices.Contains(s.Config.PrivateHosts, host)
+		!slices.Contains(c.PrivateHosts, host)
+}
+
+// protectedHosts are the fixed names no approval reaches (ApprovalHostAllowed).
+func protectedHosts(c Config) []string {
+	hosts := append(append(append(append([]string{}, ManagedProviderHosts()...), githubpolicy.Hosts...), VendorTelemetryHosts()...), c.PrivateHosts...)
+	for host := range providerHosts {
+		hosts = append(hosts, host)
+	}
+	if c.Reader != nil {
+		hosts = append(hosts, c.Reader.Host)
+	}
+	return hosts
+}
+
+// WildcardApprovalAllowed reports whether a wildcard approval over base may
+// be listed in the network policy: base itself is allowed and no protected
+// host or denied name lies below it.
+func WildcardApprovalAllowed(c Config, base string) bool {
+	if !ApprovalHostAllowed(c, base) {
+		return false
+	}
+	for _, host := range append(protectedHosts(c), c.Platform.DenyAlways...) {
+		host = strings.TrimPrefix(host, "*.")
+		if host == base || strings.HasSuffix(host, "."+base) {
+			return false
+		}
+	}
+	return true
+}
+
+// ApprovalNetworkHosts lists the names the network policy must admit for the
+// approvals in a under policy c, sorted and without repeats: each exact
+// approval's host, each path and domain rule's host, and for a wildcard rule
+// "*.base" (plus base with Apex). The network layer's "*." matches one label
+// only, so a wildcard approval reaches every depth at the proxy but one
+// label through the network policy: deeper names stay refused. Names no
+// approval may reach are left out, and so is a wildcard over a protected or
+// denied name.
+func ApprovalNetworkHosts(c Config, a *Approvals) []string {
+	if a == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	add := func(host string) {
+		if ApprovalHostAllowed(c, host) {
+			seen[host] = true
+		}
+	}
+	now := time.Now()
+	for _, g := range a.Rules {
+		if !g.Active(now) {
+			continue
+		}
+		if base, ok := strings.CutPrefix(g.Host, "*."); ok {
+			if g.Kind == egressrules.KindWildcard && WildcardApprovalAllowed(c, base) {
+				seen[g.Host] = true
+				if g.Apex {
+					seen[base] = true
+				}
+			}
+			continue
+		}
+		add(g.Host)
+	}
+	for _, r := range a.Requests {
+		if r.active(now) {
+			add(r.Host)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for host := range seen {
+		out = append(out, host)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // deniedBelow reports whether a denied "*.domain" covers host at any depth.
